@@ -130,4 +130,43 @@ describe("zelf-ids-address-sync.module", () => {
 
         expect(TagsArweaveModule.tagRegistration).not.toHaveBeenCalled();
     });
+    describe("referral keys survive an address re-pin (#706)", () => {
+        const syncedRecord = (publicData) => ({
+            tagObject: {
+                publicData: { tagName: "qa94.zelf", ethAddress: "0x01", type: "mainnet", domain: "zelf", ...publicData },
+                zelfProofQRCode: "data:image/png;base64,abc",
+            },
+            ipfs: [{ id: "pin-1", ipfs_pin_hash: "QmOld" }],
+        });
+        const repinReserved = async (publicData) => {
+            const TagsIPFSModule = require("../../Repositories/Tags/modules/tags-ipfs.module");
+            TagsIPFSModule.upsertSearchablePins.mockClear();
+            await repinOfflineAddressSync(syncedRecord(publicData), "tagName", { tagName: "qa94.zelf", tonAddress: VALID_TON_A });
+            return TagsIPFSModule.upsertSearchablePins.mock.calls[0][0].reserved;
+        };
+
+        test("writes referralTagName and referral again when the record has a referrer", async () => {
+            const reserved = await repinReserved({ referralTagName: "qa99.zelf", referralSolanaAddress: "SoLaNa111" });
+            expect(reserved.referralTagName).toBe("qa99.zelf");
+            expect(JSON.parse(reserved.referral)).toEqual({ tagName: "qa99.zelf", solanaAddress: "SoLaNa111" });
+        });
+
+        test("recovers the referrer from the stored extraParams of an already synced record", async () => {
+            const reserved = await repinReserved({ extraParams: JSON.stringify({ referralTagName: "qa99.zelf" }) });
+            expect(reserved.referralTagName).toBe("qa99.zelf");
+            expect(JSON.parse(reserved.referral).tagName).toBe("qa99.zelf");
+        });
+
+        test("recovers the referrer from the referral JSON and qualifies a bare name", async () => {
+            const reserved = await repinReserved({ referral: JSON.stringify({ tagName: "QA99", solanaAddress: "SoLaNa111" }) });
+            expect(reserved.referralTagName).toBe("qa99.zelf");
+            expect(JSON.parse(reserved.referral).solanaAddress).toBe("SoLaNa111");
+        });
+
+        test("adds no referral keys for a record without a referrer", async () => {
+            const reserved = await repinReserved({});
+            expect(reserved).not.toHaveProperty("referral");
+            expect(reserved).not.toHaveProperty("referralTagName");
+        });
+    });
 });

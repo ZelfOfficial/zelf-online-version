@@ -11,6 +11,7 @@ const TagsArweaveModule = require("./tags-arweave.module");
 const TagsRegistrationModule = require("./tags-registration.module");
 const { extractZelfProofFromQR, generateQRFromZelfProof } = require("./qr-zelfproof-extractor.module");
 const { resolveEncryptVersion, stampExtraParamsVersion } = require("./tags-addresses.module");
+const { referralPinKeyvalues } = require("./referral-reward.util");
 
 const _isV4SenseCryptProof = async (zelfProof) => {
     if (!zelfProof || typeof zelfProof !== "string") return false;
@@ -152,6 +153,8 @@ const _syncOfflineTag = async (tagRecord, tagKey, syncPublicData, sync, password
         extraParams,
         type: tagObject.publicData.type || "hold",
         domain: tagObject.publicData.domain || undefined,
+        // Re-pinning drops every key not listed here, so keep the friend linked to the referrer (#706).
+        ...referralPinKeyvalues(tagObject.publicData),
     };
 
     // keys to updte goes here

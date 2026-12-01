@@ -5,6 +5,7 @@
 const TagsIPFSModule = require("../../Tags/modules/tags-ipfs.module");
 const TagsArweaveModule = require("../../Tags/modules/tags-arweave.module");
 const { getDomainConfig } = require("../../Tags/config/supported-domains");
+const { referralPinKeyvalues } = require("../../Tags/modules/referral-reward.util");
 const { verifyAddressSyncOwnership } = require("../../Tags/modules/address-sync-ownership.util");
 const {
     resolveEncryptVersion,
@@ -225,6 +226,8 @@ const repinOfflineAddressSync = async (tagRecord, tagKey, addressSource, options
         extraParams,
         type: tagObject.publicData.type || "hold",
         domain: tagObject.publicData.domain || undefined,
+        // Re-pinning deletes every key not listed here, so keep the friend linked to the referrer (#706).
+        ...referralPinKeyvalues(tagObject.publicData),
     };
 
     metadata.extraParams = JSON.stringify(metadata.extraParams);

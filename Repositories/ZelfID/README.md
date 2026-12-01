@@ -76,3 +76,5 @@ A successful face check (`POST /decrypt`, `POST /lease`, and the wallet decrypt/
 ```
 
 `GET /api/my-tags/referrals` reports `countedFriends` as occupied lifetime slots, including rewarded friends no longer in the current storage list. `friendsCount` remains the number of visible wallets; `archivedFriends` counts historical rewarded wallets outside that list, and `spotsRemaining` matches the public availability check. Historical payouts continue to consume capacity.
+
+Address sync (`POST /sync-addresses`, and `POST /lease-offline` with `sync: true`) pins the record again. It writes the `referralTagName` and `referral` keys back, so the friend stays in the referrer's list and `referral-availability` keeps counting the slot. A record whose keys were already dropped is recovered from the referrer stored in its `extraParams` or `referral` JSON when it next syncs.
