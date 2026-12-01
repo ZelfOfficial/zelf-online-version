@@ -129,10 +129,14 @@ const referralCapacity = (friends, rewarded, limit = referralRewardLimit()) => {
     const effectiveLimit = effectiveReferralLimit(friendMap, rewardedSet, limit);
     const counted = countedReferralFriends(friendMap, rewardedSet, limit);
     const spotsRemaining = Math.max(0, effectiveLimit - counted.size);
+    // A rewarded friend still occupies one lifetime slot after its storage record disappears.
+    // Report the same total the signup gate uses, rather than only the visible records (#706).
+    const archivedFriends = [...rewardedSet].filter((name) => !friendMap.has(name)).length;
     return {
         limit,
         counted,
-        countedFriends: counted.size,
+        countedFriends: limit - spotsRemaining,
+        archivedFriends,
         spotsRemaining,
         acceptsNewReferrals: spotsRemaining > 0,
     };

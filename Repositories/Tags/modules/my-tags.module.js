@@ -985,7 +985,8 @@ const getMyReferrals = async (tagName, domain, authUser) => {
     let totalEarnedInZNS = 0;
 
     const limit = referralRewardLimit(domainConfig);
-    const counted = referralCapacity(map, await rewardedReferralFriends(referralTagName), limit).counted;
+    const capacity = referralCapacity(map, await rewardedReferralFriends(referralTagName), limit);
+    const counted = capacity.counted;
 
     for (const [name, record] of map) {
         if (!name) continue;
@@ -1054,7 +1055,9 @@ const getMyReferrals = async (tagName, domain, authUser) => {
         // Reward cap (#45): extra referrals are history only and cannot be claimed.
         limit,
         friendsCount,
-        countedFriends: counted.size,
+        countedFriends: capacity.countedFriends,
+        archivedFriends: capacity.archivedFriends,
+        spotsRemaining: capacity.spotsRemaining,
         extraFriends: Math.max(0, friendsCount - counted.size),
     };
 };
