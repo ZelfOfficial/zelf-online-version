@@ -109,7 +109,8 @@ describe("referral reward limit (#45)", () => {
         expect(full.counted.has("f9.zelf")).toBe(true);
 
         const withExternal = referralCapacity(friends(8), new Set(["outside.zelf", "other.zelf"]), 10);
-        expect(withExternal.countedFriends).toBe(8);
+        expect(withExternal.countedFriends).toBe(10);
+        expect(withExternal.archivedFriends).toBe(2);
         expect(withExternal.spotsRemaining).toBe(0);
         expect(withExternal.acceptsNewReferrals).toBe(false);
     });
