@@ -116,6 +116,51 @@ const canonicalReferralTagName = (name, domain) => {
     return tld ? `${normalized}.${tld}` : normalized;
 };
 
+const _parseJsonObject = (value) => {
+    if (value && typeof value === "object") return value;
+    if (typeof value !== "string" || !value.trim()) return {};
+    try {
+        const parsed = JSON.parse(value);
+        return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_error) {
+        return {};
+    }
+};
+
+/**
+ * Referral that a friend's record was registered with, read from whichever copy survives:
+ * the expanded `referralTagName`, the `referral` JSON, or the stored `extraParams`.
+ * @param {Object} publicData
+ * @returns {{ tagName: string, solanaAddress: string }|null}
+ */
+const referralFromPublicData = (publicData = {}) => {
+    const data = publicData || {};
+    const referral = _parseJsonObject(data.referral);
+    const extra = _parseJsonObject(data.extraParams);
+    const tagName = data.referralTagName || referral.tagName || extra.referralTagName;
+    if (!tagName) return null;
+    return {
+        tagName: canonicalReferralTagName(tagName, data.domain),
+        solanaAddress: data.referralSolanaAddress || referral.solanaAddress || extra.referralSolanaAddress || "",
+    };
+};
+
+/**
+ * Searchable pin keys that tie a friend to their referrer. `loadReferralRecords` finds friends by
+ * the `referralTagName` key, and `_applyPinKeyvalues` deletes any key a re-pin omits, so every
+ * re-pin of an existing record must write these two keys again (#706).
+ * @param {Object} publicData
+ * @returns {{ referral?: string, referralTagName?: string }}
+ */
+const referralPinKeyvalues = (publicData = {}) => {
+    const referral = referralFromPublicData(publicData);
+    if (!referral) return {};
+    return {
+        referral: JSON.stringify({ tagName: referral.tagName, solanaAddress: referral.solanaAddress || undefined }),
+        referralTagName: referral.tagName,
+    };
+};
+
 /**
  * Spots left for a brand-new referral. Uses `countedReferralFriends`, so a new friend is
  * accepted only when they would land inside the same set a reward claim would pay.
@@ -149,6 +194,8 @@ module.exports = {
     countedReferralFriends,
     canonicalReferralTagName,
     referralCapacity,
+    referralFromPublicData,
+    referralPinKeyvalues,
     referralName,
     rewardFriendKeys,
     findReferralRecord,
