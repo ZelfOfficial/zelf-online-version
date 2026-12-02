@@ -1615,8 +1615,8 @@ const rewardFirstTransaction = async (data, authUser) => {
 
         assertPayoutAddressAllowed(tagObject?.publicData?.solanaAddress);
 
-        // User is eligible for first transaction reward - random 1-100 ZNS
-        const rewardAmount = Math.floor(Math.random() * 100) + 1;
+        // Fixed amount: REWARDS_FIRST_TRANSACTION_AMOUNT, default 20 ZNS.
+        const rewardAmount = config.rewards.firstTransactionAmount;
         const rewardType = "first_transaction";
         const rewardDate = moment().format("YYYY-MM-DD");
 

@@ -105,7 +105,7 @@ Claim daily wheel rewards based on ZelfName type.
 
 **POST** `/api/rewards/first-transaction`
 
-Reward users for their first ZNS token transaction.
+Reward users for their first ZNS token transaction. The payout is a fixed `REWARDS_FIRST_TRANSACTION_AMOUNT` (default 20 ZNS). It stays on unless `REWARDS_FIRST_TRANSACTION_ENABLED` is an explicit false, in which case the same success shape returns `reward.amount` 0 with no transfer and no stored claim.
 
 #### Request Body
 ```json
@@ -122,7 +122,7 @@ Reward users for their first ZNS token transaction.
   "success": true,
   "message": "First transaction reward claimed successfully!",
   "reward": {
-    "amount": 1.0,
+    "amount": 20,
     "rewardType": "first_transaction",
     "zelfName": "username.zelf",
     "description": "First ZNS Transaction Reward",
@@ -136,7 +136,7 @@ Reward users for their first ZNS token transaction.
   "tokenTransfer": {
     "success": true,
     "signature": "5J7...",
-    "amount": 1.0,
+    "amount": 20,
     "recipientAddress": "ABC123..."
   },
   "tokenTransferStatus": "success",

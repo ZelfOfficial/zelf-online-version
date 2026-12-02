@@ -90,12 +90,37 @@ const parseBool = (value, fallback) => {
 /** Discord, Telegram, and X share this ZNS amount when the env override is blank or invalid. */
 const DEFAULT_SOCIAL_TASK_REWARD_ZNS = 20;
 
+/** First on-chain ZNS send pays this amount when the env override is blank or invalid. */
+const DEFAULT_FIRST_TRANSACTION_REWARD_ZNS = 20;
+
 /**
- * First-transaction payout switch. Blank, false, or any unrecognized value stays off.
+ * Positive ZNS amount from env. Blank or non-positive values keep `fallback`.
+ * @param {string|number|null|undefined} raw
+ * @param {number} fallback
+ * @returns {number}
+ */
+const resolvePositiveZnsAmount = (raw, fallback) => {
+    if (raw === undefined || raw === null || String(raw).trim() === "") return fallback;
+    const amount = Number(raw);
+    return Number.isFinite(amount) && amount > 0 ? amount : fallback;
+};
+
+/**
+ * First-transaction payout switch. Unset, blank, or unrecognized stays on.
+ * Only an explicit false (`false`, `0`, or `no`) turns it off.
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {boolean}
  */
-const isFirstTransactionRewardEnabled = (env = process.env) => parseBool(env.REWARDS_FIRST_TRANSACTION_ENABLED, false);
+const isFirstTransactionRewardEnabled = (env = process.env) => parseBool(env.REWARDS_FIRST_TRANSACTION_ENABLED, true);
+
+/**
+ * Fixed ZNS amount for the first on-chain ZNS send.
+ * Parsed the same way as REWARDS_SOCIAL_TASK_AMOUNT.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {number}
+ */
+const resolveFirstTransactionRewardAmount = (env = process.env) =>
+    resolvePositiveZnsAmount(env.REWARDS_FIRST_TRANSACTION_AMOUNT, DEFAULT_FIRST_TRANSACTION_REWARD_ZNS);
 
 /**
  * Shared ZNS amount for the Discord, Telegram, and X tasks.
@@ -103,12 +128,8 @@ const isFirstTransactionRewardEnabled = (env = process.env) => parseBool(env.REW
  * @param {NodeJS.ProcessEnv} [env]
  * @returns {number}
  */
-const resolveSocialTaskRewardAmount = (env = process.env) => {
-    const raw = env.REWARDS_SOCIAL_TASK_AMOUNT;
-    if (raw === undefined || raw === null || String(raw).trim() === "") return DEFAULT_SOCIAL_TASK_REWARD_ZNS;
-    const amount = Number(raw);
-    return Number.isFinite(amount) && amount > 0 ? amount : DEFAULT_SOCIAL_TASK_REWARD_ZNS;
-};
+const resolveSocialTaskRewardAmount = (env = process.env) =>
+    resolvePositiveZnsAmount(env.REWARDS_SOCIAL_TASK_AMOUNT, DEFAULT_SOCIAL_TASK_REWARD_ZNS);
 
 /**
  * LI.FI key. Deployments set `LIFI_API_KEY` or, in production, `LIFI_KEY`.
@@ -875,12 +896,16 @@ const configuration = {
     /**
      * Reward payout switches. Read on each call so a process can honor the env it was started with
      * and tests can toggle them without reloading this module.
-     * First-transaction payouts stay off unless REWARDS_FIRST_TRANSACTION_ENABLED is true.
+     * First-transaction payouts stay on unless REWARDS_FIRST_TRANSACTION_ENABLED is an explicit false.
+     * The amount is REWARDS_FIRST_TRANSACTION_AMOUNT (default 20).
      * Discord, Telegram, and X share REWARDS_SOCIAL_TASK_AMOUNT (default 20).
      */
     rewards: {
         get firstTransactionEnabled() {
             return isFirstTransactionRewardEnabled();
+        },
+        get firstTransactionAmount() {
+            return resolveFirstTransactionRewardAmount();
         },
         get socialTaskAmount() {
             return resolveSocialTaskRewardAmount();
@@ -940,8 +965,10 @@ module.exports = configuration;
 module.exports.buildSubscriptionPricingMeta = buildSubscriptionPricingMeta;
 module.exports.DEFAULT_TOKEN_PRICE_USD = DEFAULT_TOKEN_PRICE_USD;
 module.exports.DEFAULT_SOCIAL_TASK_REWARD_ZNS = DEFAULT_SOCIAL_TASK_REWARD_ZNS;
+module.exports.DEFAULT_FIRST_TRANSACTION_REWARD_ZNS = DEFAULT_FIRST_TRANSACTION_REWARD_ZNS;
 module.exports.getTokenPriceUsd = getTokenPriceUsd;
 module.exports.resolveTokenPriceUsd = resolveTokenPriceUsd;
 module.exports.resolveLifiApiKey = resolveLifiApiKey;
 module.exports.isFirstTransactionRewardEnabled = isFirstTransactionRewardEnabled;
+module.exports.resolveFirstTransactionRewardAmount = resolveFirstTransactionRewardAmount;
 module.exports.resolveSocialTaskRewardAmount = resolveSocialTaskRewardAmount;
