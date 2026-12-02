@@ -30,7 +30,7 @@ This directory contains comprehensive documentation and testing tools for the Re
 ## Key Features
 
 - ✅ Daily wheel rewards (0.1-2.0 ZNS based on ZelfName type)
-- ✅ First transaction rewards (1.0 ZNS)
+- ✅ First transaction rewards (20 ZNS by default, `REWARDS_FIRST_TRANSACTION_AMOUNT`)
 - ✅ Reward history and statistics
 - ✅ Dual storage (MongoDB + IPFS)
 - ✅ Automatic Solana token transfers

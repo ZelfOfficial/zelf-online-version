@@ -46,7 +46,9 @@ jest.mock("../../Repositories/Rewards/models/rewards.model", () => {
         Object.assign(this, doc);
         this._id = "mongo-reward-id";
         this.save = jest.fn(async () => this);
+        Reward.instances.push(this);
     }
+    Reward.instances = [];
     Reward.findOne = jest.fn(async () => null);
     Reward.deleteOne = jest.fn(async () => ({ deletedCount: 0 }));
     return Reward;
@@ -62,7 +64,9 @@ const ZNSTokenModule = require("../../Repositories/ZelfNameService/modules/zns-t
 const ZNSTransactionDetector = require("../../Repositories/ZelfNameService/modules/zns-transaction-detector.module");
 const IPFS = require("../../Core/ipfs");
 const Session = require("../../Repositories/Session/models/session.model");
+const Model = require("../../Repositories/Rewards/models/rewards.model");
 const { rewardFirstTransaction } = require("../../Repositories/Rewards/modules/rewards.module");
+const Controller = require("../../Repositories/Rewards/controllers/rewards.controller");
 
 const authUser = { session: "session-1", domain: "zelf" };
 
@@ -86,6 +90,9 @@ const tagObject = {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.REWARDS_FIRST_TRANSACTION_ENABLED;
+    delete process.env.REWARDS_FIRST_TRANSACTION_AMOUNT;
+    Model.instances = [];
     jest.spyOn(console, "error").mockImplementation(() => {});
     Session.findById.mockImplementation(() => ({ lean: async () => verifiedSession() }));
     TagsSearchModule.searchTag.mockResolvedValue({ tagObject });
@@ -103,21 +110,110 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.restoreAllMocks();
+    delete process.env.REWARDS_FIRST_TRANSACTION_ENABLED;
+    delete process.env.REWARDS_FIRST_TRANSACTION_AMOUNT;
 });
 
 describe("first transaction reward ownership", () => {
     const body = { tagName: "owner", domain: "zelf", faceBase64: "face-ok" };
 
+    test("pays 20 ZNS when the switch is unset or blank", async () => {
+        for (const value of [undefined, ""]) {
+            if (value === undefined) delete process.env.REWARDS_FIRST_TRANSACTION_ENABLED;
+            else process.env.REWARDS_FIRST_TRANSACTION_ENABLED = value;
+            delete process.env.REWARDS_FIRST_TRANSACTION_AMOUNT;
+
+            jest.clearAllMocks();
+            Model.instances = [];
+            Session.findById.mockImplementation(() => ({ lean: async () => verifiedSession() }));
+            TagsSearchModule.searchTag.mockResolvedValue({ tagObject });
+            TagsModule.decryptTag.mockResolvedValue({});
+            IPFS.filter.mockResolvedValue([]);
+            IPFS.pinFile.mockResolvedValue({ IpfsHash: "cid-first" });
+            ZNSTransactionDetector.hasSentZNSTokens.mockResolvedValue({
+                hasSent: true,
+                transactionCount: 1,
+                totalAmountSent: 1,
+                lastTransaction: { signature: "chain-tx" },
+            });
+            ZNSTokenModule.giveTokensAfterPurchase.mockResolvedValue("sig-first");
+
+            const ctx = { request: { body }, state: { user: authUser } };
+
+            await Controller.firstTransactionReward(ctx);
+
+            expect(ctx.status).toBe(200);
+            expect(ctx.body.success).toBe(true);
+            expect(ctx.body.reward.amount).toBe(20);
+            expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledTimes(1);
+            expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledWith(20, "SoLanaAddress111");
+            expect(Model.instances).toHaveLength(1);
+            expect(Model.instances[0].amount).toBe(20);
+        }
+    });
+
+    test("pays REWARDS_FIRST_TRANSACTION_AMOUNT when it is a positive number", async () => {
+        process.env.REWARDS_FIRST_TRANSACTION_AMOUNT = "25";
+
+        const result = await rewardFirstTransaction(body, authUser);
+
+        expect(result.success).toBe(true);
+        expect(result.reward.amount).toBe(25);
+        expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledWith(25, "SoLanaAddress111");
+        expect(Model.instances[0].amount).toBe(25);
+    });
+
+    test("keeps 20 ZNS when the amount is blank or not positive", async () => {
+        for (const value of ["", "0", "-5", "nope"]) {
+            process.env.REWARDS_FIRST_TRANSACTION_AMOUNT = value;
+
+            const result = await rewardFirstTransaction(body, authUser);
+
+            expect(result.reward.amount).toBe(20);
+            expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledWith(20, "SoLanaAddress111");
+        }
+    });
+
+    test("explicit false returns HTTP 200 with amount 0 and does not pay or record a payout", async () => {
+        const ctxFor = () => ({ request: { body }, state: { user: authUser } });
+
+        for (const value of ["false", "0", "no"]) {
+            process.env.REWARDS_FIRST_TRANSACTION_ENABLED = value;
+
+            jest.clearAllMocks();
+            Model.instances = [];
+            const ctx = ctxFor();
+
+            await Controller.firstTransactionReward(ctx);
+
+            expect(ctx.status).toBe(200);
+            expect(ctx.body.success).toBe(true);
+            expect(ctx.body.reward).toMatchObject({ amount: 0, rewardType: "first_transaction" });
+            expect(ctx.body.tokenTransfer).toBeNull();
+            expect(Object.keys(ctx.body).sort()).toEqual(
+                ["ipfsHash", "message", "reward", "success", "timestamp", "tokenTransfer", "tokenTransferStatus"].sort()
+            );
+            expect(ZNSTokenModule.giveTokensAfterPurchase).not.toHaveBeenCalled();
+            expect(IPFS.pinFile).not.toHaveBeenCalled();
+            expect(IPFS.filter).not.toHaveBeenCalled();
+            expect(Model.findOne).not.toHaveBeenCalled();
+            expect(Model.instances).toHaveLength(0);
+            expect(TagsModule.decryptTag).not.toHaveBeenCalled();
+            expect(Session.findById).not.toHaveBeenCalled();
+        }
+    });
+
     test("pays only after the stored verified name matches and an on-chain send exists", async () => {
         const result = await rewardFirstTransaction(body, authUser);
 
         expect(result.success).toBe(true);
+        expect(result.reward.amount).toBe(20);
         expect(TagsModule.decryptTag).toHaveBeenCalledWith(
             expect.objectContaining({ tagName: "owner", domain: "zelf", faceBase64: "face-ok" }),
             authUser
         );
         expect(ZNSTransactionDetector.hasSentZNSTokens).toHaveBeenCalledWith("SoLanaAddress111", expect.any(Object));
-        expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledWith(expect.any(Number), "SoLanaAddress111");
+        expect(ZNSTokenModule.giveTokensAfterPurchase).toHaveBeenCalledWith(20, "SoLanaAddress111");
     });
 
     test("rejects a client-supplied name that is not the verified tag", async () => {

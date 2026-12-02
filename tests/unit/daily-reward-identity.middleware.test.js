@@ -23,7 +23,7 @@ jest.mock("../../Repositories/Face/middlewares/face.middleware", () => ({
     },
 }));
 
-const { dailyRewardsValidation, firstTransactionRewardValidation, rouletteWheelValidation } = require("../../Repositories/Rewards/middlewares/rewards.middleware");
+const { dailyRewardsValidation, firstTransactionRewardValidation, rouletteWheelValidation, socialTaskRewardValidation } = require("../../Repositories/Rewards/middlewares/rewards.middleware");
 const { pickWhitelistedBody } = require("../../Repositories/Face/modules/face-body-whitelist.module");
 
 const ctxFor = (body) => ({
@@ -126,6 +126,35 @@ describe("daily reward route wiring", () => {
             "firstTransactionReward",
         ]);
         expect(first.handlers[1].action).toBe("first-transaction");
+
+        const social = routes.find((route) => route.path === "/api/rewards/social");
+
+        expect(social.handlers.map((handler) => handler.name)).toEqual([
+            "socialTaskRewardValidation",
+            "faceGate",
+            "socialTaskReward",
+        ]);
+        expect(social.handlers[1].action).toBe("social-task");
+    });
+});
+
+describe("social task reward validation", () => {
+    it("requires a face and a known task", async () => {
+        const missingFace = ctxFor({ tagName: "alice", domain: "zelf", task: "discord" });
+
+        await socialTaskRewardValidation(missingFace, async () => {});
+
+        expect(missingFace.status).toBe(400);
+        expect(missingFace.body.code).toBe("ERR_IDENTITY_VERIFICATION_REQUIRED");
+
+        const unknownTask = ctxFor({ tagName: "alice", domain: "zelf", faceBase64: "face", task: "linkedin" });
+        const next = jest.fn();
+
+        await socialTaskRewardValidation(unknownTask, next);
+
+        expect(next).not.toHaveBeenCalled();
+        expect(unknownTask.status).toBe(400);
+        expect(unknownTask.body.error).toMatch(/task/);
     });
 });
 
@@ -153,5 +182,21 @@ describe("daily-reward body whitelist", () => {
             password: "secret",
             faceNonce: "nonce",
         });
+    });
+
+    it("keeps the social task id and drops anything else", () => {
+        const result = pickWhitelistedBody(
+            {
+                tagName: "alice",
+                domain: "zelf",
+                faceBase64: "face",
+                task: "discord",
+                extraField: "drop-me",
+            },
+            "social-task"
+        );
+
+        expect(result.rejected).toEqual(["extraField"]);
+        expect(result.body.task).toBe("discord");
     });
 });

@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const config = require("../../../Core/config");
 const IPFS = require("../../../Core/ipfs");
 const ZNSSearchModule = require("../../ZelfNameService/modules/zns-search.module");
 const ZNSTokenModule = require("../../ZelfNameService/modules/zns-token.module");
@@ -1290,7 +1291,285 @@ const resolveVerifiedRewardTarget = async (data, authUser) => {
     };
 };
 
+const SOCIAL_CLAIM_LOCK_STALE_MS = 90 * 1000;
+const SOCIAL_CLAIM_KEEP_UNTIL = new Date("2099-01-01T00:00:00.000Z");
+const SOCIAL_TASK_ALIASES = {
+    discord: "discord",
+    telegram: "telegram",
+    x: "x",
+    twitter: "x",
+};
+
+/**
+ * Discord, Telegram, and X (Twitter) are one task each. `twitter` is the same claim as `x`.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+const normalizeSocialTask = (value) => {
+    const key = typeof value === "string" ? value.trim().toLowerCase() : "";
+
+    return SOCIAL_TASK_ALIASES[key] || null;
+};
+
+const throwSocialTaskError = (status, code) => {
+    const error = new Error(`${status}:${code}`);
+
+    error.status = status;
+    error.code = code;
+    error.clientCode = code;
+    error.clientMessage = code;
+
+    throw error;
+};
+
+const socialIpfsKey = (task) => `social_task_${task}`;
+
+const socialRewardPrimaryKey = (task, tagName) => `social_${task}_${tagName}`;
+
+const socialAlreadyClaimed = (task, amount) => ({
+    success: false,
+    message: "Social task reward already claimed",
+    rewardType: `social_${task}`,
+    task,
+    alreadyClaimed: true,
+    reward: {
+        amount: Number.parseFloat(amount) || 0,
+        currency: "ZNS",
+        rewardType: `social_${task}`,
+        task,
+    },
+});
+
+const socialClaimSettled = (record) => {
+    if (!record) return false;
+
+    if (record.status === "claimed" || record.payload?.payoutConfirmed) return true;
+
+    return Boolean(record.ipfsCid);
+};
+
+/** A fresh processing row still holds the claim. A row with no timestamp, or an old one, can be taken again. */
+const socialClaimInProgress = (record, now = Date.now()) => {
+    if (!record || record.status !== "processing") return false;
+
+    const lockedAt = Date.parse(record.payload?.lockedAt || "");
+
+    if (!Number.isFinite(lockedAt)) return false;
+
+    return now - lockedAt <= SOCIAL_CLAIM_LOCK_STALE_MS;
+};
+
+/**
+ * Same success shape as a paid first-transaction claim, with nothing sent and nothing stored.
+ * Published apps still call this route after a ZNS send and show `reward.amount`.
+ * @param {Object} [data]
+ */
+const firstTransactionDisabledResult = (data) => ({
+    success: true,
+    message: "First transaction reward claimed successfully!",
+    reward: {
+        amount: 0,
+        rewardType: "first_transaction",
+        tagName: typeof data?.tagName === "string" ? data.tagName : null,
+        description: "First ZNS Transaction Reward",
+        requirements: null,
+    },
+    tokenTransfer: null,
+    tokenTransferStatus: "success",
+    ipfsHash: null,
+    timestamp: new Date().toISOString(),
+});
+
+const takeSocialClaim = async (record, fields) => {
+    if (!record) {
+        const created = new Model(fields);
+
+        try {
+            await created.save();
+            return created;
+        } catch (error) {
+            if (_isDuplicateKey(error)) throwSocialTaskError(409, "SOCIAL_TASK_CLAIM_IN_PROGRESS");
+
+            throw error;
+        }
+    }
+
+    record.status = "processing";
+    record.amount = fields.amount;
+    record.description = fields.description;
+    record.zelfNameType = fields.zelfNameType;
+    record.payload = fields.payload;
+    record.expiresAt = fields.expiresAt;
+    await record.save();
+
+    return record;
+};
+
+/**
+ * Pay the Discord, Telegram, or X task once per Zelf ID.
+ * The amount is `REWARDS_SOCIAL_TASK_AMOUNT` (default 20) for every task.
+ * @param {Object} data
+ * @param {Object} authUser
+ */
+const rewardSocialTask = async (data, authUser) => {
+    const task = normalizeSocialTask(data?.task);
+
+    if (!task) throwSocialTaskError(400, "SOCIAL_TASK_INVALID");
+
+    try {
+        const owned = await resolveVerifiedRewardTarget(data, authUser);
+        const { tagObject, _tagName } = await _getTagObject(owned.tagName, owned.domain, authUser);
+
+        await assertDailyRewardIdentity(owned, tagObject, authUser);
+
+        const existingReward = await IPFS.filter(socialIpfsKey(task), _tagName);
+
+        if (existingReward.length > 0) {
+            return socialAlreadyClaimed(task, existingReward[0]?.publicData?.amount);
+        }
+
+        const rewardPrimaryKey = socialRewardPrimaryKey(task, _tagName);
+        const current = await Model.findOne({ rewardPrimaryKey });
+
+        if (socialClaimSettled(current)) return socialAlreadyClaimed(task, current.amount);
+
+        if (socialClaimInProgress(current)) throwSocialTaskError(409, "SOCIAL_TASK_CLAIM_IN_PROGRESS");
+
+        const solanaAddress = tagObject?.publicData?.solanaAddress;
+
+        assertPayoutAddressAllowed(solanaAddress);
+
+        const rewardAmount = config.rewards.socialTaskAmount;
+        const description = `Social task reward (${task})`;
+        const zelfNameType = tagObject.publicData.type === "mainnet" ? "mainnet" : "hold";
+        const lockToken = crypto.randomUUID();
+        const record = await takeSocialClaim(current, {
+            name: _tagName,
+            rewardPrimaryKey,
+            amount: rewardAmount,
+            type: "achievement",
+            status: "processing",
+            description,
+            rewardDate: new Date(),
+            zelfNameType,
+            expiresAt: SOCIAL_CLAIM_KEEP_UNTIL,
+            payload: {
+                task,
+                lockToken,
+                lockedAt: new Date().toISOString(),
+                payoutConfirmed: false,
+            },
+        });
+
+        let signature;
+
+        try {
+            signature = await ZNSTokenModule.giveTokensAfterPurchase(rewardAmount, solanaAddress);
+        } catch (tokenError) {
+            console.error("Social task payout was not sent:", tokenError?.message || tokenError);
+            record.status = "failed";
+            record.failReason = tokenError?.message || "reward_transfer_not_sent";
+            record.payload = {
+                ...record.payload,
+                lockToken: null,
+                payoutConfirmed: false,
+            };
+
+            try {
+                await record.save();
+            } catch (releaseError) {
+                console.error("Social task lock release failed:", releaseError?.message || releaseError);
+            }
+
+            throwSocialTaskError(502, "SOCIAL_TASK_PAYOUT_FAILED");
+        }
+
+        record.status = "claimed";
+        record.redeemedAt = new Date();
+        record.payload = {
+            ...record.payload,
+            signature,
+            payoutConfirmed: true,
+        };
+        await record.save();
+
+        const rewardDate = moment().format("YYYY-MM-DD");
+        const redeemedAt = moment().format("YYYY-MM-DD HH:mm:ss");
+        const rewardData = {
+            tagName: _tagName,
+            amount: rewardAmount,
+            rewardType: `social_${task}`,
+            task,
+            rewardDate,
+            description,
+            timestamp: new Date().toISOString(),
+            tokenTransfer: {
+                success: true,
+                signature,
+                amount: rewardAmount,
+                recipientAddress: solanaAddress,
+            },
+        };
+        const metadata = {
+            [socialIpfsKey(task)]: _tagName,
+            rewardsTagName: _tagName,
+            rewardType: `social_${task}`,
+            amount: String(rewardAmount),
+            description,
+            solanaAddress,
+            rewardDate,
+            redeemedAt,
+        };
+        let ipfsHash = null;
+
+        try {
+            const base64Json = Buffer.from(JSON.stringify(rewardData)).toString("base64");
+            const filename = `social-task-${task}-${_tagName}.json`;
+            const ipfsResult = await IPFS.pinFile(`data:application/json;base64,${base64Json}`, filename, "application/json", metadata);
+
+            ipfsHash = ipfsResult?.IpfsHash || null;
+
+            if (ipfsHash) {
+                record.ipfsCid = ipfsHash;
+                await record.save();
+            }
+        } catch (pinError) {
+            console.error("Social task receipt pin failed:", pinError?.message || pinError);
+        }
+
+        try {
+            await _sendRewardNotification(_tagName, rewardAmount, "success");
+        } catch (notifyError) {
+            console.error("Social task notification failed:", notifyError?.message || notifyError);
+        }
+
+        return {
+            success: true,
+            message: "Social task reward claimed successfully!",
+            reward: {
+                amount: rewardAmount,
+                currency: "ZNS",
+                rewardType: `social_${task}`,
+                task,
+                tagName: _tagName,
+                description,
+            },
+            tokenTransfer: rewardData.tokenTransfer,
+            tokenTransferStatus: "success",
+            ipfsHash,
+            timestamp: rewardData.timestamp,
+        };
+    } catch (error) {
+        if (isRewardIdentityError(error) || isPayoutAddressBlockedError(error) || error?.clientCode) throw error;
+
+        console.error("Error in rewardSocialTask:", error?.message || error);
+        throw new Error(`Failed to process social task reward: ${error.message}`);
+    }
+};
+
 const rewardFirstTransaction = async (data, authUser) => {
+    if (!config.rewards.firstTransactionEnabled) return firstTransactionDisabledResult(data);
+
     try {
         const owned = await resolveVerifiedRewardTarget(data, authUser);
         const { tagName, domain } = owned;
@@ -1336,8 +1615,8 @@ const rewardFirstTransaction = async (data, authUser) => {
 
         assertPayoutAddressAllowed(tagObject?.publicData?.solanaAddress);
 
-        // User is eligible for first transaction reward - random 1-100 ZNS
-        const rewardAmount = Math.floor(Math.random() * 100) + 1;
+        // Fixed amount: REWARDS_FIRST_TRANSACTION_AMOUNT, default 20 ZNS.
+        const rewardAmount = config.rewards.firstTransactionAmount;
         const rewardType = "first_transaction";
         const rewardDate = moment().format("YYYY-MM-DD");
 
@@ -1464,6 +1743,7 @@ module.exports = {
     dailyRewards,
     getRouletteWheel,
     rewardFirstTransaction,
+    rewardSocialTask,
     checkAndSendReminders,
     getUserRewardHistory,
     getUserRewardStats,

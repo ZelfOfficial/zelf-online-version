@@ -58,7 +58,7 @@ node test-rewards-api.js
 - Dual storage (MongoDB + IPFS)
 
 ### ✅ First Transaction Rewards
-- 1.0 ZNS reward for first ZNS token transaction
+- 20 ZNS by default (`REWARDS_FIRST_TRANSACTION_AMOUNT`) for the first ZNS token transaction. Off only when `REWARDS_FIRST_TRANSACTION_ENABLED` is an explicit false
 - Transaction verification via Solana blockchain
 - One-time claim per user
 
