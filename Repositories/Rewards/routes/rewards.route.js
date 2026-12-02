@@ -22,6 +22,13 @@ module.exports = (server) => {
 		Controller.firstTransactionReward
 	);
 
+	server.post(
+		`${PATH}/social`,
+		Middleware.socialTaskRewardValidation,
+		FaceMiddleware.gate("social-task"),
+		Controller.socialTaskReward
+	);
+
 	server.get(`${PATH}/history/:tagName`, Middleware.rewardHistoryValidation, Controller.rewardHistory);
 
 	server.get(`${PATH}/stats/:tagName`, Middleware.rewardStatsValidation, Controller.rewardStats);

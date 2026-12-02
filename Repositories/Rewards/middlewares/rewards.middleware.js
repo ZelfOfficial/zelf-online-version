@@ -1,4 +1,4 @@
-const { string, validate, number } = require("../../../Core/JoiUtils");
+const { string, stringEnum, validate, number } = require("../../../Core/JoiUtils");
 const { validateDomainAndName } = require("../../Tags/middlewares/tags.middleware");
 
 // Utility function to normalize zelfName with .zelf suffix
@@ -42,6 +42,14 @@ const schemas = {
 	rewardStats: {
 		tagName: string().required(),
 		domain: string().required(),
+	},
+	socialTask: {
+		tagName: string().required(),
+		domain: string().required(),
+		task: stringEnum(["discord", "telegram", "x", "twitter"]).required(),
+		faceBase64: string().trim().required(),
+		masterPassword: string().optional().allow(""),
+		password: string().optional().allow(""),
 	},
 };
 
@@ -240,6 +248,60 @@ const firstTransactionRewardValidation = async (ctx, next) => {
 	}
 };
 
+const socialTaskRewardValidation = async (ctx, next) => {
+	try {
+		const { tagName, domain, task, faceBase64, masterPassword, password } = ctx.request.body || {};
+
+		const valid = validate(schemas.socialTask, {
+			tagName,
+			domain,
+			task,
+			faceBase64,
+			masterPassword,
+			password,
+		});
+
+		if (valid.error) {
+			const validationMessage = valid.error.message || "";
+
+			if (validationMessage.includes("faceBase64")) {
+				ctx.status = 400;
+				ctx.body = {
+					message: "ERR_IDENTITY_VERIFICATION_REQUIRED",
+					code: "ERR_IDENTITY_VERIFICATION_REQUIRED",
+				};
+				return;
+			}
+
+			ctx.status = 400;
+			ctx.body = { error: validationMessage };
+			return;
+		}
+
+		const { domain: extractedDomain, name } = extractTagInfo(tagName, domain);
+		const domainValidation = await validateDomainAndName(extractedDomain, name);
+
+		if (!domainValidation.valid) {
+			if (domainValidation.code) {
+				ctx.status = domainValidation.status || 400;
+				ctx.body = { code: domainValidation.code, message: domainValidation.code };
+				return;
+			}
+			ctx.status = 400;
+			ctx.body = { error: domainValidation.error };
+			return;
+		}
+
+		ctx.state.extractedDomain = extractedDomain;
+		ctx.state.extractedName = name;
+
+		await next();
+	} catch (error) {
+		ctx.status = 400;
+		ctx.body = { error: error.message };
+	}
+};
+
 const releaseRewardsValidation = async (ctx, next) => {
 	await next();
 };
@@ -290,6 +352,7 @@ module.exports = {
 	rewardHistoryValidation,
 	rewardStatsValidation,
 	firstTransactionRewardValidation,
+	socialTaskRewardValidation,
 	rouletteWheelValidation,
 	normalizeZelfName, // Export the utility function for use in other modules
 	extractTagInfo, // Export the new utility function for tag extraction

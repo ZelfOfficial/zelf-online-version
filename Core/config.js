@@ -87,6 +87,29 @@ const parseBool = (value, fallback) => {
     return fallback;
 };
 
+/** Discord, Telegram, and X share this ZNS amount when the env override is blank or invalid. */
+const DEFAULT_SOCIAL_TASK_REWARD_ZNS = 20;
+
+/**
+ * First-transaction payout switch. Blank, false, or any unrecognized value stays off.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {boolean}
+ */
+const isFirstTransactionRewardEnabled = (env = process.env) => parseBool(env.REWARDS_FIRST_TRANSACTION_ENABLED, false);
+
+/**
+ * Shared ZNS amount for the Discord, Telegram, and X tasks.
+ * A blank or non-positive value keeps DEFAULT_SOCIAL_TASK_REWARD_ZNS.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {number}
+ */
+const resolveSocialTaskRewardAmount = (env = process.env) => {
+    const raw = env.REWARDS_SOCIAL_TASK_AMOUNT;
+    if (raw === undefined || raw === null || String(raw).trim() === "") return DEFAULT_SOCIAL_TASK_REWARD_ZNS;
+    const amount = Number(raw);
+    return Number.isFinite(amount) && amount > 0 ? amount : DEFAULT_SOCIAL_TASK_REWARD_ZNS;
+};
+
 /**
  * LI.FI key. Deployments set `LIFI_API_KEY` or, in production, `LIFI_KEY`.
  * A blank `LIFI_API_KEY` falls through to `LIFI_KEY`.
@@ -850,6 +873,20 @@ const configuration = {
         },
     },
     /**
+     * Reward payout switches. Read on each call so a process can honor the env it was started with
+     * and tests can toggle them without reloading this module.
+     * First-transaction payouts stay off unless REWARDS_FIRST_TRANSACTION_ENABLED is true.
+     * Discord, Telegram, and X share REWARDS_SOCIAL_TASK_AMOUNT (default 20).
+     */
+    rewards: {
+        get firstTransactionEnabled() {
+            return isFirstTransactionRewardEnabled();
+        },
+        get socialTaskAmount() {
+            return resolveSocialTaskRewardAmount();
+        },
+    },
+    /**
      * Free-plan monthly ZNS access fee.
      * Off unless MONTHLY_ZNS_ACCESS_ENABLED=true, so a deploy does not charge until turned on.
      * The floor defaults to the monthly active-user amount (API_USAGE_ACTIVE_USER_USD, $0.10).
@@ -902,6 +939,9 @@ const buildSubscriptionPricingMeta = () => {
 module.exports = configuration;
 module.exports.buildSubscriptionPricingMeta = buildSubscriptionPricingMeta;
 module.exports.DEFAULT_TOKEN_PRICE_USD = DEFAULT_TOKEN_PRICE_USD;
+module.exports.DEFAULT_SOCIAL_TASK_REWARD_ZNS = DEFAULT_SOCIAL_TASK_REWARD_ZNS;
 module.exports.getTokenPriceUsd = getTokenPriceUsd;
 module.exports.resolveTokenPriceUsd = resolveTokenPriceUsd;
 module.exports.resolveLifiApiKey = resolveLifiApiKey;
+module.exports.isFirstTransactionRewardEnabled = isFirstTransactionRewardEnabled;
+module.exports.resolveSocialTaskRewardAmount = resolveSocialTaskRewardAmount;

@@ -46,7 +46,9 @@ jest.mock("../../Repositories/Rewards/models/rewards.model", () => {
         Object.assign(this, doc);
         this._id = "mongo-reward-id";
         this.save = jest.fn(async () => this);
+        Reward.instances.push(this);
     }
+    Reward.instances = [];
     Reward.findOne = jest.fn(async () => null);
     Reward.deleteOne = jest.fn(async () => ({ deletedCount: 0 }));
     return Reward;
@@ -62,7 +64,9 @@ const ZNSTokenModule = require("../../Repositories/ZelfNameService/modules/zns-t
 const ZNSTransactionDetector = require("../../Repositories/ZelfNameService/modules/zns-transaction-detector.module");
 const IPFS = require("../../Core/ipfs");
 const Session = require("../../Repositories/Session/models/session.model");
+const Model = require("../../Repositories/Rewards/models/rewards.model");
 const { rewardFirstTransaction } = require("../../Repositories/Rewards/modules/rewards.module");
+const Controller = require("../../Repositories/Rewards/controllers/rewards.controller");
 
 const authUser = { session: "session-1", domain: "zelf" };
 
@@ -86,6 +90,8 @@ const tagObject = {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    process.env.REWARDS_FIRST_TRANSACTION_ENABLED = "true";
+    Model.instances = [];
     jest.spyOn(console, "error").mockImplementation(() => {});
     Session.findById.mockImplementation(() => ({ lean: async () => verifiedSession() }));
     TagsSearchModule.searchTag.mockResolvedValue({ tagObject });
@@ -106,12 +112,43 @@ afterEach(() => {
 });
 
 describe("first transaction reward ownership", () => {
+    test("disabled returns HTTP 200 with amount 0 and does not pay or record a payout", async () => {
+        const ctxFor = () => ({ request: { body }, state: { user: authUser } });
+
+        for (const value of [undefined, "false", "0", "no", ""]) {
+            if (value === undefined) delete process.env.REWARDS_FIRST_TRANSACTION_ENABLED;
+            else process.env.REWARDS_FIRST_TRANSACTION_ENABLED = value;
+
+            jest.clearAllMocks();
+            Model.instances = [];
+            const ctx = ctxFor();
+
+            await Controller.firstTransactionReward(ctx);
+
+            expect(ctx.status).toBe(200);
+            expect(ctx.body.success).toBe(true);
+            expect(ctx.body.reward).toMatchObject({ amount: 0, rewardType: "first_transaction" });
+            expect(ctx.body.tokenTransfer).toBeNull();
+            expect(Object.keys(ctx.body).sort()).toEqual(
+                ["ipfsHash", "message", "reward", "success", "timestamp", "tokenTransfer", "tokenTransferStatus"].sort()
+            );
+            expect(ZNSTokenModule.giveTokensAfterPurchase).not.toHaveBeenCalled();
+            expect(IPFS.pinFile).not.toHaveBeenCalled();
+            expect(IPFS.filter).not.toHaveBeenCalled();
+            expect(Model.findOne).not.toHaveBeenCalled();
+            expect(Model.instances).toHaveLength(0);
+            expect(TagsModule.decryptTag).not.toHaveBeenCalled();
+            expect(Session.findById).not.toHaveBeenCalled();
+        }
+    });
+
     const body = { tagName: "owner", domain: "zelf", faceBase64: "face-ok" };
 
     test("pays only after the stored verified name matches and an on-chain send exists", async () => {
         const result = await rewardFirstTransaction(body, authUser);
 
         expect(result.success).toBe(true);
+        expect(result.reward.amount).toBeGreaterThan(0);
         expect(TagsModule.decryptTag).toHaveBeenCalledWith(
             expect.objectContaining({ tagName: "owner", domain: "zelf", faceBase64: "face-ok" }),
             authUser

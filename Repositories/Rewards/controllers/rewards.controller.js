@@ -57,6 +57,7 @@ const firstTransactionReward = async (ctx) => {
     try {
         const data = await Module.rewardFirstTransaction(ctx.request.body, ctx.state.user);
 
+        ctx.status = 200;
         ctx.body = data;
     } catch (error) {
         if (error?.clientCode || (typeof error?.code === "string" && error.code.startsWith("ERR_"))) {
@@ -72,6 +73,28 @@ const firstTransactionReward = async (ctx) => {
 
         ctx.status = error.status || _exception.status || 500;
 
+        ctx.body = { error: error.message };
+    }
+};
+
+const socialTaskReward = async (ctx) => {
+    try {
+        const data = await Module.rewardSocialTask(ctx.request.body, ctx.state.user);
+
+        ctx.status = 200;
+        ctx.body = data;
+    } catch (error) {
+        if (error?.clientCode || (typeof error?.code === "string" && error.code.startsWith("ERR_"))) {
+            const _exception = errorHandler(error, ctx);
+
+            ctx.status = _exception.status;
+            ctx.body = { message: _exception.message, code: _exception.code };
+            return;
+        }
+
+        const _exception = errorHandler(error, ctx);
+
+        ctx.status = error.status || _exception.status || 500;
         ctx.body = { error: error.message };
     }
 };
@@ -97,5 +120,6 @@ module.exports = {
     rewardHistory,
     rewardStats,
     firstTransactionReward,
+    socialTaskReward,
     getRouletteWheel,
 };
