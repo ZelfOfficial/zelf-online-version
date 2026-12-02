@@ -169,7 +169,91 @@ Reward users for their first ZNS token transaction. The payout is a fixed `REWAR
 }
 ```
 
-### 3. Reward History Endpoint
+### 3. Social Task Reward Endpoint
+
+**POST** `/api/rewards/social`
+
+Discord, Telegram, and X (a `twitter` task is the same claim as `x`) each pay `REWARDS_SOCIAL_TASK_AMOUNT` (default 20 ZNS) once per Zelf ID. Payouts stay off unless `REWARDS_SOCIAL_TASKS_ENABLED` is an explicit true (`true`, `1`, or `yes`). Unset, blank, or any other value leaves the tasks coming soon: the same success shape returns HTTP 200 with `reward.amount` 0, `enabled: false`, and `status: "COMING_SOON"`. Nothing is transferred and the task is not stored as claimed, so it can be paid once the flag is turned on.
+
+#### Request Body
+```json
+{
+  "tagName": "username",
+  "domain": "zelf",
+  "task": "discord",
+  "faceBase64": "<face>"
+}
+```
+
+`task` is one of `discord`, `telegram`, `x`, or `twitter`.
+
+#### Response Examples
+
+**Coming soon (default, flag off):**
+```json
+{
+  "success": true,
+  "enabled": false,
+  "status": "COMING_SOON",
+  "message": "Social task rewards are coming soon",
+  "reward": {
+    "amount": 0,
+    "currency": "ZNS",
+    "rewardType": "social_discord",
+    "task": "discord",
+    "tagName": "username",
+    "description": "Social task reward (discord)"
+  },
+  "tokenTransfer": null,
+  "tokenTransferStatus": "success",
+  "ipfsHash": null,
+  "timestamp": "2024-01-15T10:30:00.000Z"
+}
+```
+
+**Success Response (flag on):**
+```json
+{
+  "success": true,
+  "message": "Social task reward claimed successfully!",
+  "reward": {
+    "amount": 20,
+    "currency": "ZNS",
+    "rewardType": "social_discord",
+    "task": "discord",
+    "tagName": "username.zelf",
+    "description": "Social task reward (discord)"
+  },
+  "tokenTransfer": {
+    "success": true,
+    "signature": "5J7...",
+    "amount": 20,
+    "recipientAddress": "ABC123..."
+  },
+  "tokenTransferStatus": "success",
+  "ipfsHash": "QmX...",
+  "timestamp": "2024-01-15T10:30:00.000Z"
+}
+```
+
+**Already Claimed Response (flag on):**
+```json
+{
+  "success": false,
+  "message": "Social task reward already claimed",
+  "rewardType": "social_discord",
+  "task": "discord",
+  "alreadyClaimed": true,
+  "reward": {
+    "amount": 20,
+    "currency": "ZNS",
+    "rewardType": "social_discord",
+    "task": "discord"
+  }
+}
+```
+
+### 4. Reward History Endpoint
 
 **GET** `/api/rewards/history/:zelfName`
 
@@ -211,7 +295,7 @@ GET /api/rewards/history/username?limit=20
 }
 ```
 
-### 4. Reward Statistics Endpoint
+### 5. Reward Statistics Endpoint
 
 **GET** `/api/rewards/stats/:zelfName`
 
@@ -252,6 +336,15 @@ NODE_ENV=development
 
 # Optional
 DEBUG_MONGO=true
+
+# First ZNS-send reward. Default on. Only an explicit false (false, 0, or no) pays nothing.
+# REWARDS_FIRST_TRANSACTION_ENABLED=true
+# REWARDS_FIRST_TRANSACTION_AMOUNT=20
+
+# Social tasks (Discord, Telegram, X). Default off. Only true, 1, or yes pays.
+# Off: HTTP 200, reward.amount 0, status COMING_SOON, no transfer, task not claimed.
+# REWARDS_SOCIAL_TASKS_ENABLED=false
+# REWARDS_SOCIAL_TASK_AMOUNT=20
 ```
 
 ### Test Scenarios

@@ -46,6 +46,7 @@ node test-rewards-api.js
 |----------|--------|-------------|---------|
 | `/api/rewards/daily` | POST | Claim daily wheel reward | ✅ Ready |
 | `/api/rewards/first-transaction` | POST | Claim first transaction reward | ✅ Ready |
+| `/api/rewards/social` | POST | Claim Discord, Telegram, or X reward | Coming soon unless `REWARDS_SOCIAL_TASKS_ENABLED` is `true`, `1`, or `yes` |
 | `/api/rewards/history/:zelfName` | GET | Get user reward history | ✅ Ready |
 | `/api/rewards/stats/:zelfName` | GET | Get user reward statistics | ✅ Ready |
 
@@ -61,6 +62,11 @@ node test-rewards-api.js
 - 20 ZNS by default (`REWARDS_FIRST_TRANSACTION_AMOUNT`) for the first ZNS token transaction. Off only when `REWARDS_FIRST_TRANSACTION_ENABLED` is an explicit false
 - Transaction verification via Solana blockchain
 - One-time claim per user
+
+### Social Task Rewards
+- Discord, Telegram, and X (Twitter counts as X) share `REWARDS_SOCIAL_TASK_AMOUNT` (default 20 ZNS), once per task
+- Off unless `REWARDS_SOCIAL_TASKS_ENABLED` is `true`, `1`, or `yes`
+- While off, `POST /api/rewards/social` returns HTTP 200 with `reward.amount` 0, `enabled: false`, and `status: "COMING_SOON"`. No transfer runs and the task is not marked claimed
 
 ### ✅ Reward History & Statistics
 - Complete reward history with pagination

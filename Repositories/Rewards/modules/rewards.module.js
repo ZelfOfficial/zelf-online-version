@@ -1380,6 +1380,34 @@ const firstTransactionDisabledResult = (data) => ({
     timestamp: new Date().toISOString(),
 });
 
+/**
+ * Same success shape as a paid social-task claim, with nothing sent and nothing stored.
+ * The task stays unclaimed so it can be paid once `REWARDS_SOCIAL_TASKS_ENABLED` is turned on.
+ * @param {Object} [data]
+ */
+const socialTasksDisabledResult = (data) => {
+    const task = normalizeSocialTask(data?.task);
+
+    return {
+        success: true,
+        enabled: false,
+        status: "COMING_SOON",
+        message: "Social task rewards are coming soon",
+        reward: {
+            amount: 0,
+            currency: "ZNS",
+            rewardType: task ? `social_${task}` : null,
+            task,
+            tagName: typeof data?.tagName === "string" ? data.tagName : null,
+            description: task ? `Social task reward (${task})` : "Social task reward",
+        },
+        tokenTransfer: null,
+        tokenTransferStatus: "success",
+        ipfsHash: null,
+        timestamp: new Date().toISOString(),
+    };
+};
+
 const takeSocialClaim = async (record, fields) => {
     if (!record) {
         const created = new Model(fields);
@@ -1406,12 +1434,15 @@ const takeSocialClaim = async (record, fields) => {
 };
 
 /**
- * Pay the Discord, Telegram, or X task once per Zelf ID.
+ * Pay the Discord, Telegram, or X task once per Zelf ID when social tasks are enabled.
+ * Off by default: HTTP 200, `reward.amount` 0, status `COMING_SOON`, no transfer, and no stored claim.
  * The amount is `REWARDS_SOCIAL_TASK_AMOUNT` (default 20) for every task.
  * @param {Object} data
  * @param {Object} authUser
  */
 const rewardSocialTask = async (data, authUser) => {
+    if (!config.rewards.socialTasksEnabled) return socialTasksDisabledResult(data);
+
     const task = normalizeSocialTask(data?.task);
 
     if (!task) throwSocialTaskError(400, "SOCIAL_TASK_INVALID");

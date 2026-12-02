@@ -114,6 +114,14 @@ const resolvePositiveZnsAmount = (raw, fallback) => {
 const isFirstTransactionRewardEnabled = (env = process.env) => parseBool(env.REWARDS_FIRST_TRANSACTION_ENABLED, true);
 
 /**
+ * Social-task payout switch. Off unless REWARDS_SOCIAL_TASKS_ENABLED is an explicit true.
+ * Only `true`, `1`, or `yes` turn it on. Unset, blank, or anything else stays off.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {boolean}
+ */
+const isSocialTasksRewardEnabled = (env = process.env) => parseBool(env.REWARDS_SOCIAL_TASKS_ENABLED, false);
+
+/**
  * Fixed ZNS amount for the first on-chain ZNS send.
  * Parsed the same way as REWARDS_SOCIAL_TASK_AMOUNT.
  * @param {NodeJS.ProcessEnv} [env]
@@ -898,7 +906,9 @@ const configuration = {
      * and tests can toggle them without reloading this module.
      * First-transaction payouts stay on unless REWARDS_FIRST_TRANSACTION_ENABLED is an explicit false.
      * The amount is REWARDS_FIRST_TRANSACTION_AMOUNT (default 20).
-     * Discord, Telegram, and X share REWARDS_SOCIAL_TASK_AMOUNT (default 20).
+     * Discord, Telegram, and X stay off unless REWARDS_SOCIAL_TASKS_ENABLED is an explicit true
+     * (`true`, `1`, or `yes`). Off returns HTTP 200 with reward.amount 0, status COMING_SOON,
+     * and does not pay or store a claim. They share REWARDS_SOCIAL_TASK_AMOUNT (default 20).
      */
     rewards: {
         get firstTransactionEnabled() {
@@ -906,6 +916,9 @@ const configuration = {
         },
         get firstTransactionAmount() {
             return resolveFirstTransactionRewardAmount();
+        },
+        get socialTasksEnabled() {
+            return isSocialTasksRewardEnabled();
         },
         get socialTaskAmount() {
             return resolveSocialTaskRewardAmount();
@@ -970,5 +983,6 @@ module.exports.getTokenPriceUsd = getTokenPriceUsd;
 module.exports.resolveTokenPriceUsd = resolveTokenPriceUsd;
 module.exports.resolveLifiApiKey = resolveLifiApiKey;
 module.exports.isFirstTransactionRewardEnabled = isFirstTransactionRewardEnabled;
+module.exports.isSocialTasksRewardEnabled = isSocialTasksRewardEnabled;
 module.exports.resolveFirstTransactionRewardAmount = resolveFirstTransactionRewardAmount;
 module.exports.resolveSocialTaskRewardAmount = resolveSocialTaskRewardAmount;
