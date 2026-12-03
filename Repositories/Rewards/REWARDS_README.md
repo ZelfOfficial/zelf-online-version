@@ -31,6 +31,7 @@ This directory contains comprehensive documentation and testing tools for the Re
 
 - ✅ Daily wheel rewards (0.1-2.0 ZNS based on ZelfName type)
 - ✅ First transaction rewards (20 ZNS by default, `REWARDS_FIRST_TRANSACTION_AMOUNT`)
+- Social task rewards (Discord, Telegram, X) stay coming soon unless `REWARDS_SOCIAL_TASKS_ENABLED` is `true`, `1`, or `yes`
 - ✅ Reward history and statistics
 - ✅ Dual storage (MongoDB + IPFS)
 - ✅ Automatic Solana token transfers
