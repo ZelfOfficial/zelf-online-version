@@ -7,6 +7,7 @@ const config = require("../../../Core/config");
 const Controller = require("../controllers/vault-legacy.controller");
 const SessionController = require("../controllers/vault-legacy-session.controller");
 const RelayController = require("../controllers/vault-legacy-relay.controller");
+const FaceController = require("../controllers/vault-legacy-face.controller");
 const { requireJWT } = require("../middlewares/vault-legacy.middleware");
 
 const BASE = "/vault-legacy";
@@ -19,6 +20,7 @@ module.exports = (server) => {
     // --- Auth: unprotected session endpoints ---
     server.post(`${PATH}/sessions/challenge`, SessionController.challenge);
     server.post(`${PATH}/sessions`, SessionController.create);
+    server.post(`${PATH}/face/compare`, requireJWT, FaceController.compare);
 
     // --- Demo mode status (banner for mobile; only meaningful when LEGACY_DEMO_MODE=true) ---
     server.get(`${PATH}/demo/status`, Controller.getDemoStatus);
