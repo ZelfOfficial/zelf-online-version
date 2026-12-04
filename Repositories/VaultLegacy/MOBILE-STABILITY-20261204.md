@@ -31,7 +31,7 @@ The integration suite starts a real isolated MongoDB process and mounts the actu
 
 The mobile bridge used `nagaDev` and Chronicle Yellowstone. Lit announced the retirement of Naga on 1 April 2026; the Yellowstone RPC no longer resolves. Official notice: https://spark.litprotocol.com/naga-network-sunset/ .
 
-The user authorized the recommended temporary block of new inheritance creation and claiming while migration is coordinated. The candidates remove `LIT_AUTH_PRIVATE_KEY` from Android BuildConfig / iOS Info.plist and stop injecting it into the bridge. The compiled bridge does not import the retired Lit SDK. The native UI and bridge refuse creation, encryption, decryption and execution before network or signing side effects. Existing local records are not deleted. Vault reads, owner heartbeat and lawyer management routes remain present.
+New inheritance creation and claiming are temporarily blocked while migration is coordinated. The candidates remove `LIT_AUTH_PRIVATE_KEY` from Android BuildConfig / iOS Info.plist and stop injecting it into the bridge. The compiled bridge does not import the retired Lit SDK. The native UI and bridge refuse creation, encryption, decryption and execution before network or signing side effects. Existing local records are not deleted. Vault reads, owner heartbeat and lawyer management routes remain present.
 
 This is containment, not a completed provider migration. Do not re-enable operations by merely flipping the native guard: the disabled bridge methods must also be replaced and integration-tested.
 
