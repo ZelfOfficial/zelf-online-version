@@ -62,6 +62,8 @@ This is a Koa backend API with MongoDB, Mongoose, and JWT-protected routes.
 
 ## Vault Legacy demo mode
 
+- Mobile face comparison: `POST /api/vault-legacy/face/compare` requires a vault-legacy JWT, validates one JPEG/PNG pair and calls Verifik using server-only `VERIFIK_FACE_COMPARE_TOKEN`. Shared Mongo budgets fail closed without the database. Contract, rollout and pending credential rotations: `Repositories/VaultLegacy/MOBILE-STABILITY-20261204.md`. Focused tests: `node --test tests/unit/mobile-inheritance-auth.node.test.cjs tests/integration/mobile-inheritance-auth.node.test.cjs` (real isolated MongoDB process, no provider mocks or paid API calls).
+
 -   Demo wills: `LEGACY_DEMO_MODE=true`, per-vault `isDemo` on `VaultLegacy` Mongo records, fixed `LEGACY_DEMO_LAWYER_ADDRESS`.
 -   Never enable demo mode on production `v4.zelf.world`.
 -   Cron: `node Repositories/VaultLegacy/check-vaults.js` (auto-confirms succession for demo vaults after liveness expiry).
