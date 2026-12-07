@@ -37,6 +37,7 @@ const {
     createZotpValidationError,
 } = require("./zelf-key-zotp.module");
 const PlanLimits = require("./zelf-key-plan-limits.module");
+const ImportedPasswords = require("./zelf-key-import.module");
 
 const throwZelfIdentityRequired = () => {
     const error = new Error("401:ERR_ZELF_IDENTITY_REQUIRED");
@@ -430,7 +431,7 @@ const createMetadataAndPublicData = async (type, data, authToken) => {
     return typePayload;
 };
 
-const _store = async (publicData, metadata, faceBase64, identifier, authToken, type, keyPassword) => {
+const _store = async (publicData, metadata, faceBase64, identifier, authToken, type, keyPassword, importKey) => {
     const zelfKey = {
         zelfProof: null,
         zelfProofQRCode: null,
@@ -451,6 +452,11 @@ const _store = async (publicData, metadata, faceBase64, identifier, authToken, t
     };
 
     const { zelfProof } = await ZelfProofModule.encrypt(dataToEncrypt);
+    if (importKey) {
+        const { zelfName } = verifiedOwnerParts(authToken);
+        if (typeof importKey === "object") return ImportedPasswords.replace(zelfName, importKey.id, publicData, zelfProof);
+        return ImportedPasswords.save(zelfName, importKey, publicData, zelfProof);
+    }
     zelfKey.zelfProof = zelfProof;
     zelfKey.zelfProofQRCode = await QRZelfProofExtractor.generateQRFromZelfProof(zelfProof);
 
@@ -621,6 +627,9 @@ const storeData = async (data, authToken) => {
 
         const identifier = `${fullTagName}_${shortTimestamp}`;
 
+        const privateUpdate = ImportedPasswords.isImportId(capacityDecision?.replacedId);
+        if (privateUpdate) await getProof({ id: capacityDecision.replacedId }, authToken);
+
         const result = await _store(
             publicData,
             metadata,
@@ -629,6 +638,7 @@ const storeData = async (data, authToken) => {
             authToken,
             type,
             decryptedParams.password,
+            privateUpdate ? { id: capacityDecision.replacedId } : undefined,
         );
 
         await retireReplacedRecord(capacityDecision?.replacedId, result);
@@ -762,7 +772,7 @@ const _storePasswordRecord = async (itemData, authToken, sharedContext, identifi
     const shortTimestamp = getShortTimestamp();
     const identifier = `${fullTagName}_${shortTimestamp}${identifierSuffix ? `_${identifierSuffix}` : ""}`;
 
-    const result = await _store(publicData, metadata, face, identifier, authToken, "password", keyPassword);
+    const result = await _store(publicData, metadata, face, identifier, authToken, "password", keyPassword, sharedContext.importKey);
 
     return {
         ...result,
@@ -795,7 +805,9 @@ const storePasswordsBulk = async (data, authToken) => {
         ...data,
         verifiedOwnerOnly: true,
     });
-    const capacity = await openPasswordCapacity(authToken, ownership?.publicData);
+    const isMigration = data.migration === true;
+    if (isMigration && !/^[A-Za-z0-9_-]{16,100}$/.test(data.importId || "")) throw new Error("400:ERR_IMPORT_ID_REQUIRED");
+    const capacity = isMigration ? null : await openPasswordCapacity(authToken, ownership?.publicData);
 
     const batchProtection = resolveProtection(data.protection);
     assertProtectionStoreRules(batchProtection, decryptedParams.password);
@@ -827,10 +839,15 @@ const storePasswordsBulk = async (data, authToken) => {
         }
 
         try {
-            const decision = capacity.take(item);
-            const stored = await _storePasswordRecord(item, authToken, sharedContext, `${batchTag}_${index}`);
+            const importKey = isMigration ? `${data.importId}:${item.clientId || index}` : null;
+            const owner = verifiedOwnerParts(authToken).zelfName;
+            const existing = importKey ? await ImportedPasswords.find(owner, importKey) : null;
+            const decision = capacity ? capacity.take(item) : { replacedId: null };
+            const privateUpdate = ImportedPasswords.isImportId(decision.replacedId);
+            if (privateUpdate) await getProof({ id: decision.replacedId }, authToken);
+            const stored = existing || await _storePasswordRecord(item, authToken, { ...sharedContext, importKey: privateUpdate ? { id: decision.replacedId } : importKey }, `${batchTag}_${index}`);
             await retireReplacedRecord(decision.replacedId, stored);
-            capacity.commit(decision);
+            capacity?.commit(decision);
             success.push({
                 index,
                 ...stored,
@@ -1230,6 +1247,14 @@ const listData = async (data, authToken) => {
             }
         }
 
+        if (category === "password" && !data.excludeImports && authToken.verifiedTagName && verifiedOwnerParts(authToken).zelfName === fullTagName) {
+            const imported = await ImportedPasswords.list(fullTagName);
+            if (imported.length) {
+                const limit = await importedPasswordLimit(authToken);
+                results.push(...ImportedPasswords.applyAccess(imported, results.length, limit));
+            }
+        }
+
         return {
             success: true,
             message: `Found ${results.length} items in category: ${category}`,
@@ -1338,6 +1363,7 @@ const listAllData = async (data, authToken) => {
 };
 
 const _assertKeyRecordBelongsToCaller = async (id, authToken) => {
+    if (ImportedPasswords.isImportId(id)) return ImportedPasswords.owned(verifiedOwnerParts(authToken).zelfName, id, { proof: true });
     const { identifier, domain } = ownerParts(authToken);
     const fullTagName = TagsPartsModule.getFullTagName(identifier, domain);
 
@@ -1482,7 +1508,9 @@ const deleteZelfKey = async (data, authToken) => {
             }
         }
 
-        const result = await IPFS.deleteFiles([id]);
+        const result = ImportedPasswords.isImportId(id)
+            ? await ImportedPasswords.remove(verifiedOwnerParts(authToken).zelfName, id)
+            : await IPFS.deleteFiles([id]);
 
         return {
             result,
@@ -1576,7 +1604,19 @@ const _isValidCreditCard = (cardNumber) => {
  * @param {{ id: string }} data
  * @param {Object} authToken
  */
+const importedPasswordLimit = async (authToken) => {
+    const entitlement = await PlanLimits.resolveEntitlement(authToken);
+    const account = await PlanLimits.loadAccount(entitlement.identity.zelfName);
+    return PlanLimits.evaluateLimit({ plan: entitlement.plan, kind: "password", used: 0, slots: account.slots, domainConfig: entitlement.domainConfig }).limit;
+};
+
 const getProof = async (data, authToken) => {
+    if (ImportedPasswords.isImportId(data.id)) {
+        const owner = verifiedOwnerParts(authToken).zelfName;
+        const legacy = await listData({ category: "password", excludeImports: true }, authToken);
+        const row = await ImportedPasswords.proof(owner, data.id, legacy.totalCount, await importedPasswordLimit(authToken));
+        return { id: row.id, zelfProof: row.zelfProof, zelfProofQRCode: await QRZelfProofExtractor.generateQRFromZelfProof(row.zelfProof) };
+    }
     const { identifier, domain } = ownerParts(authToken);
     const fullTagName = TagsPartsModule.getFullTagName(identifier, domain);
 
@@ -1652,6 +1692,8 @@ const _listOwnedKeyItems = async (authToken) => {
         }
     }
 
+    const imported = await ImportedPasswords.list(fullTagName);
+    for (const row of imported) items.push({ ...await ImportedPasswords.owned(fullTagName, row.id, { proof: true }), category: "password" });
     return items;
 };
 
@@ -1831,9 +1873,18 @@ const changeMasterPassword = async (data, authToken) => {
     }
 
     const pinned = [];
+    const changedImports = [];
+    const ImportModel = require("../models/zelf-key-import.model");
 
     try {
         for (const entry of prepared) {
+            if (ImportedPasswords.isImportId(entry.item.id)) {
+                const result = await ImportModel.updateOne({ _id: entry.item.id, owner: owner.zelfName, zelfProof: entry.item.zelfProof },
+                    { $set: { zelfProof: entry.payload.zelfProof, publicData: entry.payload.publicData } });
+                if (result.modifiedCount !== 1) throw new Error("409:ERR_IMPORT_CONCURRENT_CHANGE");
+                changedImports.push(entry);
+                continue;
+            }
             const pin = await IPFS.pinFile(
                 entry.payload.zelfProofQRCode,
                 entry.payload.filename,
@@ -1847,8 +1898,13 @@ const changeMasterPassword = async (data, authToken) => {
             });
         }
 
-        await IPFS.deleteFiles(prepared.map((entry) => entry.item.id));
+        const legacyIds = prepared.map((entry) => entry.item.id).filter((id) => !ImportedPasswords.isImportId(id));
+        if (legacyIds.length) await IPFS.deleteFiles(legacyIds);
     } catch (error) {
+        for (const entry of changedImports) {
+            await ImportModel.updateOne({ _id: entry.item.id, owner: owner.zelfName, zelfProof: entry.payload.zelfProof },
+                { $set: { zelfProof: entry.item.zelfProof, publicData: entry.item.publicData } });
+        }
         if (pinned.length) {
             const rollbackIds = pinned.map((entry) => entry.newId).filter(Boolean);
             if (rollbackIds.length) {

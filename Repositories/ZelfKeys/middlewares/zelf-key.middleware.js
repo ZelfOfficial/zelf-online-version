@@ -83,6 +83,7 @@ const applyRetrieveKeyPasswordNormalization = (body, validated) => {
 };
 
 const passwordCredentialSchema = {
+    clientId: string().pattern(/^[A-Za-z0-9_-]{1,100}$/).optional(),
 	alias: string().optional().allow("").max(50),
 	website: string().required(),
 	username: string().required(),
@@ -115,6 +116,8 @@ const schemas = {
 		recordId: string().optional().allow(""),
 	},
 	bulkPasswords: {
+        migration: boolean().optional(),
+        importId: string().pattern(/^[A-Za-z0-9_-]{16,100}$/).optional(),
 		faceBase64: string().required(),
 		masterPassword: string().optional().allow(""),
 		zelfIdPassword: string().optional().allow(""),

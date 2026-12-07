@@ -1,0 +1,25 @@
+name: zelf-zmail
+services:
+  stalwart:
+    # v1.2.3, verified OCI multi-platform manifest, 2026-12-05.
+    image: stalwartlabs/stalwart:v1.2.3@sha256:73444fbe4c57f17dd63eb0b602c3377d46089fc6887730e8eede34d7108d3191
+    init: true
+    restart: unless-stopped
+    ports:
+      - "25:25"
+      - "465:465"
+      - "993:993"
+      - "443:443"
+      # Bootstrap/recovery is accessible only from the host or an SSH tunnel.
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - config:/etc/stalwart
+      - mail:/var/lib/stalwart
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  config:
+  mail:
