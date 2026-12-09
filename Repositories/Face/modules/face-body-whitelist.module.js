@@ -91,7 +91,7 @@ const ALLOWED_BY_ACTION = {
         "protection",
         "defaultProtection"
     ),
-    "store-passwords-bulk": withCommon("passwords", "protection"),
+    "store-passwords-bulk": withCommon("passwords", "protection", "migration", "importId"),
     "store-zotp": withCommon("username", "setupKey", "issuer", "folder", "insideFolder", "protection"),
     "purchase-slot": withCommon("kind", "idempotencyKey"),
     "store-notes": withCommon("title", "keyValuePairs", "folder", "insideFolder", "protection"),
