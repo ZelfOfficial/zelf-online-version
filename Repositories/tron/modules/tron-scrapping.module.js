@@ -1,7 +1,6 @@
 const axios = require("axios");
 const moment = require("moment");
 const https = require("https");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
 const StandardizedChainFormatter = require("../../class/standardized-chain-formatter");
 const { getTRXPrice } = require("../utils/trx-price");
 const { getTokenPrice } = require("../utils/token-pricing");
@@ -279,74 +278,6 @@ const getTransactionsList = async (query) => {
 };
 
 /**
- * Get OKLink transactions for Tron
- */
-const getOKLinkTransactions = async (address, page, show, price) => {
-	try {
-		const t = Date.now();
-
-		const url = `https://www.oklink.com/api/explorer/v2/tron/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if ((data.code === "0" || data.code === 0) && data.data && data.data.hits) {
-			const rawTransactions = data.data.hits.map((tx) => {
-				const value = parseFloat(tx.value);
-				const fiatValue = value * parseFloat(price);
-				const traffic = tx.from.toLowerCase() === address.toLowerCase() ? "OUT" : "IN";
-
-				return {
-					hash: tx.hash,
-					block: tx.blockHeight.toString(),
-					from: tx.from,
-					to: tx.to,
-					value: value.toString(),
-					fiatValue: fiatValue.toFixed(2),
-					gas: "0", // Tron uses energy/bandwidth instead of gas
-					gasPrice: "0",
-					nonce: "0",
-					input: "0x",
-					blocktime: tx.blocktime,
-					timestamp: tx.blocktime,
-					traffic: traffic,
-					method: tx.method || "TRX transfer",
-					status: tx.status === "0x1" ? "Success" : "Failed",
-					image: "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png",
-					age: tx.blocktime ? moment(tx.blocktime * 1000).fromNow() : "N/A",
-					txnFee: tx.fee ? parseFloat(tx.fee).toFixed(6) : "0",
-					confirmations: "1",
-					energy: tx.energy || "0",
-					bandwidth: tx.bandwidth || "0",
-				};
-			});
-
-			return {
-				pagination: {
-					records: data.data.total.toString(),
-					pages: Math.ceil(data.data.total / parseInt(show)).toString(),
-					page: page,
-				},
-				transactions: rawTransactions,
-			};
-		}
-
-		return null;
-	} catch (error) {
-		return null;
-	}
-};
-
-/**
  * Get TronScan transactions
  */
 const getTronScanTransactions = async (address, page, show, price) => {
@@ -421,68 +352,57 @@ const getTransactionStatus = async (params) => {
 	try {
 		const { id } = params;
 
-		// First try OKLink API
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v1/tron/transactions/${id}?t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
+		const response = await instance.get(`${TRONSCAN_API}/transaction-info?hash=${id}`, {
+			headers: { "user-agent": generateRandomUserAgent() },
 			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
 		});
 
-		if (data.code === "0" && data.data) {
-			const tx = data.data;
-			return {
-				blockNumber: tx.blockHeight,
-				confirmations: tx.confirmations || 1,
-				from: tx.from,
-				to: tx.to,
-				hash: tx.hash,
-				value: (parseFloat(tx.value) / Math.pow(10, 6)).toFixed(6),
-				status: tx.status === "1" ? "success" : "failed",
-				timestamp: tx.blocktime,
-				fee: tx.fee,
-				energy: tx.energy || "0",
-				bandwidth: tx.bandwidth || "0",
-			};
-		}
+		const tx = response.data;
 
-		// Fallback to TronScan API
-		try {
-			const tronScanUrl = `${TRONSCAN_API}/transaction-info?hash=${id}`;
-			const response = await instance.get(tronScanUrl, {
-				headers: { "user-agent": generateRandomUserAgent() },
-				timeout: 10000,
-			});
+		if (!tx || !tx.hash) return { error: "Transaction not found", code: "TRANSACTION_NOT_FOUND" };
 
-			if (response.data) {
-				const tx = response.data;
-				return {
-					blockNumber: tx.block,
-					confirmations: tx.confirmed ? 1 : 0,
-					from: tx.ownerAddress,
-					to: tx.toAddress,
-					value: tx.amount ? (tx.amount / Math.pow(10, 6)).toFixed(6) : "0",
-					status: tx.confirmed ? "success" : "pending",
-					hash: tx.hash,
-					timestamp: Math.floor(tx.timestamp / 1000),
-					fee: tx.cost ? (tx.cost.net_fee / Math.pow(10, 6)).toFixed(6) : "0",
-					energy: tx.cost ? tx.cost.energy_usage.toString() : "0",
-					bandwidth: tx.cost ? tx.cost.net_usage.toString() : "0",
-				};
-			}
-		} catch (tronScanError) {}
+		const transferAmount = tx.amount ?? tx.contractData?.amount ?? 0;
+		const value = (Number(transferAmount) / Math.pow(10, 6)).toFixed(6);
+		const failed = tx.contractRet && tx.contractRet !== "SUCCESS";
+		const feeSun = tx.cost ? Number(tx.cost.fee ?? Number(tx.cost.net_fee || 0) + Number(tx.cost.energy_fee || 0)) : 0;
+		const fee = (feeSun / Math.pow(10, 6)).toFixed(6);
+		const timestamp = Math.floor(Number(tx.timestamp || 0) / 1000);
+		const status = failed ? "failed" : tx.confirmed ? "success" : "pending";
 
-		return { error: "Transaction not found" };
+		return {
+			// Lector de la extension (TransactionDetailModel)
+			id: tx.hash,
+			hash: tx.hash,
+			from: tx.ownerAddress || "",
+			to: tx.toAddress || "",
+			block: tx.block != null ? String(tx.block) : "",
+			status,
+			amount: value,
+			symbol: "TRX",
+			network: "tron",
+			date: timestamp ? moment.unix(timestamp).utc().format("YYYY-MM-DD HH:mm:ss") : "",
+			timestamp: timestamp ? String(timestamp) : "",
+			age: timestamp ? moment.unix(timestamp).fromNow() : "",
+			transactionFee: fee,
+			transactionFeeFiat: "0",
+			fiatAmount: 0,
+			gasPrice: "",
+			gwei: "",
+			observation: "",
+			image: "",
+			transactionType: tx.contractType === 1 ? "transfer" : "call",
+			tokensTransferred: [],
+			// Campos del camino anterior
+			blockNumber: tx.block,
+			confirmations: tx.confirmed ? 1 : 0,
+			value,
+			fee,
+			energy: tx.cost ? String(tx.cost.energy_usage ?? 0) : "0",
+			bandwidth: tx.cost ? String(tx.cost.net_usage ?? 0) : "0",
+		};
 	} catch (error) {
-		return { error: "Failed to fetch transaction status" };
+		console.error("Error getting Tron transaction status:", error?.message || error);
+		return { error: "Failed to fetch transaction status", code: "TRANSACTION_STATUS_UNAVAILABLE" };
 	}
 };
 

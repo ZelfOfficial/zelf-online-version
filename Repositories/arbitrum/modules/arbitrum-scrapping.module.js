@@ -1,7 +1,7 @@
 const axios = require("axios");
 const moment = require("moment");
 const https = require("https");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
+const { buildEvmTransactionDetail, makeRpcCall } = require("../../etherscan/modules/evm-rpc-transaction.util");
 const StandardizedChainFormatter = require("../../class/standardized-chain-formatter");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
 const { getTokenPrice } = require("../utils/token-pricing");
@@ -272,84 +272,6 @@ const getTransactionsList = async (query) => {
 };
 
 /**
- * Get OKLink transactions for Arbitrum One
- */
-const getOKLinkTransactions = async (address, page, show, price, timeout = DEFAULT_TX_TIMEOUT_MS) => {
-	try {
-		const t = Date.now();
-
-		const url = `https://www.oklink.com/api/explorer/v2/arbitrum/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if ((data.code === "0" || data.code === 0) && data.data && data.data.hits) {
-			console.log(`✅ OKLink API success! Found ${data.data.hits.length} transactions out of ${data.data.total} total`);
-
-			const rawTransactions = data.data.hits.map((tx) => {
-				const value = formatDecimalString(tx.value);
-				const priceNum = parseFloat(price);
-				const fiatValue = Number(value) * priceNum;
-				const traffic = tx.from.toLowerCase() === address.toLowerCase() ? "OUT" : "IN";
-				const ts = Number(tx.blocktime) || 0;
-
-				return {
-					hash: tx.hash,
-					block: tx.blockHeight.toString(),
-					from: tx.from,
-					to: tx.to,
-					value,
-					amount: value,
-					price: priceNum,
-					assetPrice: priceNum,
-					fiatValue: fiatValue.toFixed(2),
-					fiatAmount: fiatValue.toFixed(2),
-					gas: "0",
-					gasPrice: "0",
-					nonce: "0",
-					input: "0x",
-					blocktime: ts,
-					timestamp: ts,
-					traffic: traffic,
-					method: tx.method || "ETH transfer",
-					status: tx.status === "0x1" ? "Success" : "Failed",
-					image: "https://s2.coinmarketcap.com/static/img/coins/64x64/1027.png",
-					age: ts ? moment(ts * 1000).fromNow() : "N/A",
-					date: formatUtcIsoDate(ts),
-					txnFee: tx.fee ? formatDecimalString(tx.fee, 8) : "0",
-					asset: "ETH",
-					confirmations: "1",
-				};
-			});
-
-			return {
-				source: "oklink",
-				pagination: {
-					records: data.data.total.toString(),
-					pages: Math.ceil(data.data.total / parseInt(show)).toString(),
-					page: page,
-				},
-				transactions: rawTransactions,
-			};
-		}
-
-		return null;
-	} catch (error) {
-		console.log("OKLink transactions failed:", error.message);
-		return null;
-	}
-};
-
-/**
  * Get Arbiscan transactions
  */
 const getArbiscanTransactions = async (address, page, show, price, timeout = DEFAULT_TX_TIMEOUT_MS) => {
@@ -447,46 +369,29 @@ const getTransactionStatus = async (params) => {
 	try {
 		const { id } = params;
 
-		// First try OKLink API
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v1/arbitrum/transactions/${id}?t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if (data.code === "0" && data.data) {
-			const tx = data.data;
-			return {
-				blockNumber: tx.blockHeight,
-				confirmations: tx.confirmations || 0,
-				from: tx.from,
-				gas: tx.gasUsed,
-				gasPrice: tx.gasPrice,
-				hash: tx.hash,
-				input: tx.input || "0x",
-				nonce: tx.nonce,
-				to: tx.to,
-				transactionIndex: tx.transactionIndex,
-				value: (parseFloat(tx.value) / Math.pow(10, 18)).toFixed(6),
-				status: tx.status === "1" ? "success" : "failed",
-				timestamp: tx.blocktime,
-				fee: tx.fee,
-			};
+		let price = 0;
+		try {
+			const priceData = await getTickerPrice({ symbol: "ETH" });
+			price = Number(priceData?.price) || 0;
+		} catch (priceError) {
+			console.error("arbitrum transaction price:", priceError?.message || priceError);
 		}
 
-		return { error: "Transaction not found" };
+		const detail = await buildEvmTransactionDetail({
+			rpcCall: makeRpcCall((...args) => instance.post(...args), ARBITRUM_RPC),
+			hash: id,
+			network: "arbitrum",
+			symbol: "ETH",
+			price,
+			image: "",
+		});
+
+		if (!detail) return { error: "Transaction not found", code: "TRANSACTION_NOT_FOUND" };
+
+		return detail;
 	} catch (error) {
-		console.error("Error getting Arbitrum transaction status:", error.message || "Unknown error");
-		return { error: "Failed to fetch transaction status" };
+		console.error("Error getting arbitrum transaction status:", error.message || "Unknown error");
+		return { error: "Failed to fetch transaction status", code: "TRANSACTION_STATUS_UNAVAILABLE" };
 	}
 };
 

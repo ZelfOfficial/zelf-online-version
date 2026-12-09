@@ -22,7 +22,7 @@ const {
     isNaasNodeUnauthorizedError,
 } = require("../../../Core/naas-gateway-catalog");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
+const { fetchEvmTransactionParts, makeRpcCall, formatUnits, toBigInt } = require("./evm-rpc-transaction.util");
 const {
     normalizeTransactionLimit,
     normalizePage,
@@ -263,68 +263,6 @@ const getTransactionStatus = async (params) => {
     }
 };
 
-/**
- * get transactions list
- * @param {Object} params
- * @returns
- */
-const getEthereumTransactionsFromOkLink = async (address, page, show, price, timeout = DEFAULT_TX_TIMEOUT_MS) => {
-    try {
-        const t = Date.now();
-        const url = `https://www.oklink.com/api/explorer/v2/eth/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-        const { data } = await axios.get(url, {
-            httpsAgent: agent,
-            timeout,
-            validateStatus: (status) => status < 500,
-            headers: {
-                "X-Apikey": get_ApiKey().getApiKey(),
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-            },
-        });
-
-        if (!(data?.code === "0" || data?.code === 0) || !Array.isArray(data?.data?.hits) || data.data.hits.length === 0) {
-            return null;
-        }
-
-        const transactions = data.data.hits.map((tx) => {
-            const value = parseFloat(tx.value || 0);
-            const traffic = String(tx.from || "").toLowerCase() === String(address).toLowerCase() ? "OUT" : "IN";
-
-            const ts = Number(tx.blocktime) || 0;
-
-            return {
-                hash: tx.hash,
-                block: String(tx.blockHeight || ""),
-                from: tx.from,
-                to: tx.to,
-                amount: String(value),
-                value: String(value),
-                price: Number(price || 0),
-                assetPrice: Number(price || 0),
-                fiatAmount: (value * Number(price || 0)).toFixed(2),
-                traffic,
-                method: tx.method || "ETH transfer",
-                txnFee: tx.fee ? String(Number(tx.fee)) : "0",
-                timestamp: ts,
-                blocktime: ts,
-                age: ts ? moment(ts * 1000).fromNow() : "",
-                date: formatUtcIsoDate(ts),
-                asset: "ETH",
-            };
-        });
-
-        return buildListResponse(transactions, {
-            page,
-            show,
-            total: data.data.total ?? transactions.length,
-        });
-    } catch (error) {
-        console.error({ oklinkEthereumTxError: error?.message || error });
-        return null;
-    }
-};
-
 const getTransactionsList = async (params) => {
     const address = params.address;
     const show = normalizeTransactionLimit(params.show, 10);
@@ -426,84 +364,120 @@ const getTransactionsList = async (params) => {
     };
 };
 
+const ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const topicAddress = (topic) => (typeof topic === "string" && topic.length === 66 ? `0x${topic.slice(26)}`.toLowerCase() : "");
+
+/** Nodo de Ethereum: variable de entorno, catalogo de NaaS o Infura, en ese orden. */
+const resolveEthMainnetRpcUrl = async () => {
+    if (process.env.ETH_MAINNET_RPC_URL) return process.env.ETH_MAINNET_RPC_URL;
+
+    try {
+        const catalogUrl = await getNaasNodeUrl(NAAS_CHAIN.ETHEREUM);
+        if (catalogUrl) return catalogUrl;
+    } catch (_) {}
+
+    const pid = infuraProjectId();
+    return pid ? `https://mainnet.infura.io/v3/${pid}` : null;
+};
+
+const readErc20Text = (hex) => {
+    try {
+        if (!hex || hex === "0x") return "";
+        const raw = hex.slice(2);
+        if (raw.length === 64) return Buffer.from(raw, "hex").toString("utf8").replace(/\0/g, "").trim();
+        const length = parseInt(raw.slice(64, 128), 16);
+        return Buffer.from(raw.slice(128, 128 + length * 2), "hex").toString("utf8").trim();
+    } catch (_) {
+        return "";
+    }
+};
+
+/**
+ * Pierna de regreso de un swap: el ultimo Transfer ERC-20 hacia quien envio la transaccion, de
+ * preferencia el que sale del contrato destino (router) y, si no hay, el de cualquier origen
+ * (pools que pagan directo al usuario). Simbolo y decimales se leen del contrato.
+ */
+const findSwapReturnLeg = async (rpcCall, receipt, tx) => {
+    const logs = (Array.isArray(receipt?.logs) ? receipt.logs : []).filter(
+        (log) => log?.topics?.[0] === ERC20_TRANSFER_TOPIC && log.topics.length === 3
+    );
+    const router = String(tx.to || "").toLowerCase();
+    const sender = String(tx.from || "").toLowerCase();
+
+    const toSender = logs.filter((log) => topicAddress(log.topics[2]) === sender);
+    const log = [...toSender].reverse().find((entry) => topicAddress(entry.topics[1]) === router) || toSender[toSender.length - 1];
+
+    if (!log) return null;
+
+    const [decimalsHex, symbolHex] = await Promise.all([
+        rpcCall("eth_call", [{ to: log.address, data: "0x313ce567" }, "latest"]).catch(() => null),
+        rpcCall("eth_call", [{ to: log.address, data: "0x95d89b41" }, "latest"]).catch(() => null),
+    ]);
+    const decimals = decimalsHex && decimalsHex !== "0x" ? parseInt(decimalsHex, 16) : 18;
+
+    return {
+        swapAmount: formatUnits(toBigInt(log.data), Number.isInteger(decimals) && decimals >= 0 && decimals <= 36 ? decimals : 18),
+        swapSymbol: readErc20Text(symbolHex),
+        swapContractAddress: log.address,
+    };
+};
+
 /**
  * get transaction status v2
+ * Se lee del nodo; el detalle ya no depende del sitio web de OKLink.
  * @param {Object} params
  */
 const getTransactionStatusV2 = async (params) => {
-    let transaction = null;
-
     try {
-        const t = Date.now();
-
         const { id } = params;
 
-        const url = `https://www.oklink.com/api/explorer/v1/eth/transactions/${id}?t=${t}`;
+        const rpcUrl = await resolveEthMainnetRpcUrl();
+        if (!rpcUrl) return null;
 
-        const { data } = await axios.get(url, {
-            httpsAgent: agent,
-            headers: {
-                "X-Apikey": get_ApiKey().getApiKey(),
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-            },
-        });
+        const rpcCall = makeRpcCall((...args) => instance.post(...args), rpcUrl);
+        const parts = await fetchEvmTransactionParts(rpcCall, id);
 
-        const details = data?.data;
+        if (!parts) return null;
 
-        if (!details) return null;
+        const { tx, receipt, mined, blockNumber, timestamp, latestBlock } = parts;
 
-        const type = details.inputHex === "0x" ? "transfer" : "swap";
+        let price = 0;
+        try {
+            const ticker = await getTickerPrice({ symbol: "ETH" });
+            price = Number(ticker?.price || 0);
+        } catch (_) {}
 
-        transaction = {
-            age: moment(details.blocktime * 1000).fromNow(),
-            amount: details.value.toString(),
-            assetPrice: details.legalRate.toString(),
-            block: details.blockHeigh,
-            confirmations: details.confirm,
-            date: moment(details.blocktime * 1000).format("YYYY-MM-DD HH:mm:ss"),
-            from: details.from,
-            gasPrice: details.gasPrice.toString(),
+        const gasPriceWei = toBigInt(receipt?.effectiveGasPrice || tx.gasPrice);
+        const type = tx.input === "0x" ? "transfer" : "swap";
+
+        const transaction = {
+            age: timestamp ? moment(timestamp * 1000).fromNow() : "",
+            amount: formatUnits(toBigInt(tx.value)),
+            assetPrice: String(price),
+            block: mined ? blockNumber : null,
+            confirmations: mined && latestBlock >= blockNumber ? latestBlock - blockNumber + 1 : 0,
+            date: timestamp ? moment(timestamp * 1000).format("YYYY-MM-DD HH:mm:ss") : "",
+            from: tx.from,
+            gasPrice: formatUnits(gasPriceWei, 9),
             hash: id,
-            image: details.logoUrl,
-            status: details.status === "0x1" ? "Success" : "fail",
-            to: details.to,
-            txnFee: details.fee.toString(),
+            image: "",
+            status: !mined ? "Pending" : receipt.status === "0x1" ? "Success" : "fail",
+            to: tx.to,
+            txnFee: formatUnits(toBigInt(receipt?.gasUsed) * gasPriceWei),
             type,
         };
 
-        if (type === "swap") {
-            const transfersUrl = `https://www.oklink.com/api/explorer/v1/eth/transfers?limit=9999&offset=0&tokenType=ERC20&tranHash=${id}&t=${t}`;
-
-            const response = await axios.get(transfersUrl, {
-                httpsAgent: agent,
-                headers: {
-                    "X-Apikey": get_ApiKey().getApiKey(),
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-                },
-            });
-
-            if (!response.data?.data?.hits) return transaction;
-
-            for (let index = response.data.data.hits.length - 1; index >= 0; index--) {
-                const hit = response.data.data.hits[index];
-
-                if (hit.from !== details.to || hit.to !== details.from) continue;
-
-                transaction.swapAmount = hit.valueRaw;
-                transaction.swapSymbol = hit.symbol;
-                transaction.swapLogo = hit.logoUrl;
-                transaction.swapContractAddress = hit.tokenContractAddress;
-
-                break;
-            }
+        if (type === "swap" && mined) {
+            const leg = await findSwapReturnLeg(rpcCall, receipt, tx).catch(() => null);
+            if (leg) Object.assign(transaction, leg);
         }
 
         return transaction;
     } catch (error) {
-        console.error({ error });
+        console.error({ ethereumTransactionV2Error: error?.message || error });
     }
 
-    return transaction;
+    return null;
 };
 
 module.exports = {

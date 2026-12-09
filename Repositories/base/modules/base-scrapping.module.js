@@ -2,7 +2,7 @@ const axios = require("axios");
 const moment = require("moment");
 const https = require("https");
 const { formatUnits } = require("ethers");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
+const { buildEvmTransactionDetail, makeRpcCall } = require("../../etherscan/modules/evm-rpc-transaction.util");
 const StandardizedChainFormatter = require("../../class/standardized-chain-formatter");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
 const { getTokenPrice } = require("../utils/token-pricing");
@@ -337,110 +337,29 @@ const getTransactionStatus = async (params) => {
 	try {
 		const { id } = params;
 
-		// First try OKLink API
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v1/base/transactions/${id}?t=${t}`;
+		let price = 0;
+		try {
+			const priceData = await getTickerPrice({ symbol: "ETH" });
+			price = Number(priceData?.price) || 0;
+		} catch (priceError) {
+			console.error("base transaction price:", priceError?.message || priceError);
+		}
 
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500; // Resolve only if status is less than 500
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
+		const detail = await buildEvmTransactionDetail({
+			rpcCall: makeRpcCall((...args) => instance.post(...args), BASE_RPC),
+			hash: id,
+			network: "base",
+			symbol: "ETH",
+			price,
+			image: "",
 		});
 
-		if (data.code === "0" && data.data) {
-			const tx = data.data;
-			return {
-				blockNumber: tx.blockHeight,
-				confirmations: tx.confirmations || 0,
-				from: tx.from,
-				gas: tx.gasUsed,
-				gasPrice: tx.gasPrice,
-				hash: tx.hash,
-				input: tx.input || "0x",
-				nonce: tx.nonce,
-				to: tx.to,
-				transactionIndex: tx.transactionIndex,
-				value: (parseFloat(tx.value) / Math.pow(10, 18)).toFixed(6),
-				status: tx.status === "1" ? "success" : "failed",
-				timestamp: tx.blocktime,
-				fee: tx.fee,
-			};
-		}
+		if (!detail) return { error: "Transaction not found", code: "TRANSACTION_NOT_FOUND" };
 
-		// Fallback to BaseScan scraping
-		try {
-			const response = await instance.get(`https://basescan.org/tx/${id}`, {
-				headers: { "user-agent": generateRandomUserAgent() },
-				timeout: 10000,
-			});
-
-			// Parse the HTML response to extract transaction details
-			// This is a simplified version - in a real implementation, you'd use a proper HTML parser
-			const html = response.data;
-
-			// Extract basic information from the page
-			const blockMatch = html.match(/Block\s*(\d+)/i);
-			const fromMatch = html.match(/From:\s*([a-zA-Z0-9]{42})/i);
-			const toMatch = html.match(/To:\s*([a-zA-Z0-9]{42})/i);
-			const valueMatch = html.match(/Value:\s*([\d.]+)\s*ETH/i);
-
-			return {
-				blockNumber: blockMatch ? blockMatch[1] : "N/A",
-				confirmations: 1, // Assume confirmed if we can access the page
-				from: fromMatch ? fromMatch[1] : "N/A",
-				to: toMatch ? toMatch[1] : "N/A",
-				value: valueMatch ? valueMatch[1] : "0",
-				status: "success", // Assume success if we can access the page
-				hash: id,
-			};
-		} catch (scrapeError) {
-			console.error("BaseScan scraping failed:", scrapeError.message);
-		}
-
-		// Final fallback: RPC call
-		try {
-			const response = await instance.post(
-				BASE_RPC,
-				{
-					jsonrpc: "2.0",
-					method: "eth_getTransactionByHash",
-					params: [id],
-					id: 1,
-				},
-				{
-					headers: { "Content-Type": "application/json" },
-				}
-			);
-
-			if (response.data.result) {
-				const tx = response.data.result;
-				return {
-					blockNumber: tx.blockNumber ? parseInt(tx.blockNumber, 16) : "N/A",
-					from: tx.from,
-					to: tx.to,
-					value: tx.value ? (parseInt(tx.value, 16) / Math.pow(10, 18)).toFixed(6) : "0",
-					gas: tx.gas ? parseInt(tx.gas, 16) : "0",
-					gasPrice: tx.gasPrice ? parseInt(tx.gasPrice, 16) : "0",
-					nonce: tx.nonce ? parseInt(tx.nonce, 16) : "0",
-					input: tx.input || "0x",
-					hash: tx.hash,
-					status: tx.blockNumber ? "success" : "pending",
-				};
-			}
-		} catch (rpcError) {
-			console.error("Base RPC transaction fetch failed:", rpcError.message);
-		}
-
-		return { error: "Transaction not found" };
+		return detail;
 	} catch (error) {
-		console.error("Error getting Base transaction status:", error.message || "Unknown error");
-		return { error: "Failed to fetch transaction status" };
+		console.error("Error getting base transaction status:", error.message || "Unknown error");
+		return { error: "Failed to fetch transaction status", code: "TRANSACTION_STATUS_UNAVAILABLE" };
 	}
 };
 
@@ -801,101 +720,6 @@ const getBaseBlockscoutTransactions = async (address, query, show, price, hopTim
 			});
 		}
 		console.log("Base Blockscout transactions failed:", error.message);
-		return null;
-	}
-};
-
-/**
- * Get OKLink transactions for Base (using the working endpoint)
- * @param {string} address - Address to get transactions for
- * @param {string} page - Page number
- * @param {string} show - Number of transactions to show
- * @param {string} price - ETH price
- * @returns {Object} Transaction data
- */
-const getOKLinkTransactions = async (address, page, show, price, timeout = DEFAULT_TX_TIMEOUT_MS) => {
-	try {
-		const t = Date.now();
-
-		// Use the OKLink endpoint that actually works (returns 200 status)
-		const url = `https://www.oklink.com/api/explorer/v2/base/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		// Check if we got a successful response
-		if ((data.code === "0" || data.code === 0) && data.data && data.data.hits) {
-			const rawTransactions = data.data.hits.map((tx) => {
-				const value = formatDecimalString(tx.value);
-				const priceNum = parseFloat(price) || 0;
-				const fiatValue = Number(value) * priceNum;
-				const traffic = tx.from.toLowerCase() === address.toLowerCase() ? "OUT" : "IN";
-				const ts = Number(tx.blocktime) || 0;
-
-				return {
-					hash: tx.hash,
-					block: tx.blockHeight ? tx.blockHeight.toString() : "N/A",
-					from: tx.from,
-					to: tx.to,
-					value,
-					amount: value,
-					price: priceNum,
-					assetPrice: priceNum,
-					fiatValue: fiatValue.toFixed(2),
-					fiatAmount: fiatValue.toFixed(2),
-					gas: "0",
-					gasPrice: "0",
-					nonce: "0",
-					input: "0x",
-					blocktime: ts,
-					timestamp: ts,
-					traffic: traffic,
-					method: tx.method || "ETH transfer",
-					status: tx.status === "0x1" ? "Success" : "Failed",
-					image: "https://s2.coinmarketcap.com/static/img/coins/64x64/1027.png",
-					age: ts ? moment(ts * 1000).fromNow() : "N/A",
-					date: formatUtcIsoDate(ts),
-					txnFee: tx.fee ? formatDecimalString(tx.fee, 8) : "0",
-					asset: "ETH",
-					confirmations: "1",
-				};
-			});
-
-			const transactions = baseFormatter.formatTransactions(rawTransactions);
-
-			return {
-				source: "oklink",
-				pagination: {
-					records: data.data.total.toString(),
-					pages: Math.ceil(data.data.total / parseInt(show)).toString(),
-					page: page,
-				},
-				transactions,
-			};
-		} else if (data.code === "5005") {
-			// API_DECODE_ERROR - this might mean the endpoint exists but has issues
-			console.log("OKLink API returned decode error - endpoint exists but may have issues");
-			return null;
-		} else {
-			// Only log as error if there's actually an error message
-			if (data.msg || data.message) {
-				console.log(`OKLink API error: ${data.msg || data.message}`);
-			} else {
-				console.log(`OKLink API returned code ${data.code} with no error message`);
-			}
-			return null;
-		}
-	} catch (error) {
-		console.log("OKLink transactions failed:", error.message);
 		return null;
 	}
 };
