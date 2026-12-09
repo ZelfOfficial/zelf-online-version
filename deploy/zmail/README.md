@@ -12,6 +12,33 @@ Inspección SSH de sólo lectura el 2026-12-07: acceso correcto como `forge`, ho
 
 Nueva comprobación de sólo lectura el 2026-12-09: la huella del host coincide con la registrada; servicios, recursos y ausencia de despliegue sin cambios (unos 700 MiB disponibles). Desde fuera sólo responden 22, 80 y 443: MySQL, Redis y Memcached escuchan en todas las interfaces, pero el firewall no los expone. El sitio `000-catch-all` de Nginx ocupa 80/443 y rechaza todo. La conexión TCP saliente a 25, 465 y 587 funciona (el MX de Gmail respondió `220`), así que el bloqueo SMTP documentado por el proveedor no se observó en este host. No hay PTR para la IPv4 ni la IPv6; DigitalOcean lo deriva del nombre del droplet, hoy `zmail`, que debe ser el FQDN del servidor de correo antes de probar entrega externa. `sudo` sigue pidiendo contraseña.
 
+### Stalwart desplegado sin Docker ni sudo (2026-12-09)
+
+- **Instalación:** Stalwart 1.2.3 corre como `forge` en `/home/forge/zmail-poc`. Es el binario oficial `stalwart-x86_64-unknown-linux-gnu.tar.gz`; su SHA-256 `273cc4f2…5e0e` coincide con el de GitHub.
+- **Archivos:** datos RocksDB en `data/` (`bufferSize` de 32 MiB) y secretos en `secrets/` con modo 0600. `run.sh` lo arranca; `run.sh recovery` abre solo la API de gestión en `127.0.0.1:18080`.
+- **Configuración:** se hizo por la API en modo recuperación, porque la WebUI publicada exige 1.2.4. Quedaron:
+  - dominio `zelf.test` y hostname `mail.zelf.test`;
+  - un listener HTTP sin TLS en `127.0.0.1:18082`;
+  - logs a stdout (`logs/stalwart.log`);
+  - el administrador `postmaster@zelf.test` y una API key de servicio.
+- **Aislamiento:** nada escucha fuera del servidor y no hay MX ni DNS, así que ningún mensaje sale de `zelf.test`.
+- **Arranque tras reinicio:** no está configurado (cron o systemd).
+
+Resultados, con un túnel SSH desde la Mac a `127.0.0.1:18082`:
+
+- **Backend `3a1d4a3`:** `tests/integration/zmail-stalwart.node.test.cjs` pasa 2 de 2.
+- **Extensión `8e43baec`:** `scripts/zmail/check-stalwart.mjs` da PASS. Cubre aprovisionamiento, tokens personales, envío y recepción, almacenamiento cifrado, descifrado por el destinatario, archivo, enviados y revocación del token.
+- **Limpieza:** se borraron las cuentas de prueba.
+- **Memoria:** Stalwart usa unos 150 MiB de RSS y quedan unos 590 MiB disponibles. MongoDB y el backend todavía no están desplegados.
+
+**Hallazgo: la credencial de servicio no puede limitarse a cuentas.**
+
+- Stalwart 1.2.3 exige que quien activa un buzón tenga todos los permisos que otorga: el rol `User` trae 268, y 54 de ellos son `sys*`.
+- Registrar la clave pública en la cuenta del usuario exige además `impersonate`. Sin él, la respuesta es `accountNotFound`.
+- La clave de la PoC hereda los permisos del administrador y deshabilita 373 permisos de configuración del servidor. Aun así puede actuar como cualquier buzón.
+- En producción hay dos caminos: tratarla como credencial de alto privilegio (almacén de secretos, rotación, `allowedIps`) o cambiar el diseño del aprovisionamiento.
+- 7 permisos de la documentación actual de Stalwart (`sysBranding*` y `sysMessagingGateway*`) no existen en 1.2.3.
+
 - Solicitar IP/hostname, usuario, puerto SSH y huella del host. Verificar identidad, permisos y acceso antes de desplegar.
 - Inspeccionar RAM libre, disco y servicios existentes. La documentación de [Stalwart](https://www.stalw.art/docs/install/requirements/) exige ajustar cachés y presupuestos de memoria al host; no asumir que 1 GB permite ejecutar Stalwart, el backend y Mongo juntos con la configuración por defecto. Medir primero con cuentas y mensajes pequeños.
 - Comprobar quién utiliza 443 antes de arrancar el Compose: el paquete publica ese puerto directamente y podría entrar en conflicto con servicios instalados por Forge. Decidir el uso del proxy y TLS a partir de la configuración real del host.
