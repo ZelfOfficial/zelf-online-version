@@ -2,6 +2,7 @@ const axios = require("axios");
 const moment = require("moment");
 const config = require("../../../Core/config");
 const { get_ApiKey } = require("../../Solana/modules/oklink");
+const { buildEvmTransactionDetail, makeRpcCall } = require("../../etherscan/modules/evm-rpc-transaction.util");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
 const StandardizedChainFormatter = require("../../class/standardized-chain-formatter");
 
@@ -423,75 +424,38 @@ const getTransactionStatus = async (params) => {
 	try {
 		const { id } = params;
 
-		// First try OKLink API
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v1/fantom/transactions/${id}?t=${t}`;
+		let price = 0;
+		try {
+			const priceData = await getTickerPrice({ symbol: "S" });
+			price = Number(priceData?.price) || 0;
+		} catch (priceError) {
+			console.error("sonic transaction price:", priceError?.message || priceError);
+		}
 
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500; // Resolve only if status is less than 500
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
+		const detail = await buildEvmTransactionDetail({
+			rpcCall: makeRpcCall((...args) => instance.post(...args), SONIC_RPC),
+			hash: id,
+			network: "sonic",
+			symbol: "SONIC",
+			price,
+			image: "",
 		});
 
-		if (data.code === "0" && data.data) {
-			const tx = data.data;
-			return {
-				blockNumber: tx.blockHeight,
-				confirmations: tx.confirmations || 0,
-				from: tx.from,
-				gas: tx.gasUsed,
-				gasPrice: tx.gasPrice,
-				hash: tx.hash,
-				input: tx.input || "0x",
-				nonce: tx.nonce,
-				to: tx.to,
-				transactionIndex: tx.transactionIndex,
-				value: (parseFloat(tx.value) / Math.pow(10, 18)).toFixed(6),
-				status: tx.status === "1" ? "success" : "failed",
-				timestamp: tx.blocktime,
-				fee: tx.fee,
-			};
+		if (!detail) {
+			const notFound = new Error("transaction_not_found");
+			notFound.status = 404;
+			notFound.code = "TRANSACTION_NOT_FOUND";
+			throw notFound;
 		}
 
-		// Fallback to FantomScan scraping
-		try {
-			const response = await instance.get(`https://ftmscan.com/tx/${id}`, {
-				headers: { "user-agent": generateRandomUserAgent() },
-			});
-
-			const $ = cheerio.load(response.data);
-			const transaction = {
-				hash: id,
-				status: "success", // Default assumption
-				blockNumber: $(".hash-tag").first().text().trim(),
-				from: $("span[data-clipboard-text]").first().text().trim(),
-				to: $("span[data-clipboard-text]").eq(1).text().trim(),
-				value: $(".text-muted").text().trim(),
-				gas: "0",
-				gasPrice: "0",
-				fee: "0",
-				timestamp: Date.now(),
-			};
-
-			return transaction;
-		} catch (scrapingError) {
-			console.log("FantomScan scraping failed:", scrapingError.message);
-		}
-
-		const errorObj = new Error("transaction_not_found");
-		errorObj.status = 404;
-		throw errorObj;
+		return detail;
 	} catch (error) {
+		if (error.status === 404) throw error;
 		console.error("Error getting Fantom transaction:", error.message || "Unknown error");
-		const errorObj = new Error("transaction_not_found");
-		errorObj.status = 404;
-		throw errorObj;
+		const unavailable = new Error("transaction_not_found");
+		unavailable.status = 404;
+		unavailable.code = "TRANSACTION_NOT_FOUND";
+		throw unavailable;
 	}
 };
 
@@ -609,95 +573,6 @@ const getRPCTransactionScan = async (address, page, show, price) => {
 		return null;
 	} catch (error) {
 		console.log("RPC transaction scanning failed:", error.message);
-		return null;
-	}
-};
-
-/**
- * Get OKLink transactions for Sonic (following Base pattern)
- * @param {string} address - Address to get transactions for
- * @param {string} page - Page number
- * @param {string} show - Number of transactions to show
- * @param {string} price - SONIC price
- * @returns {Object} Transaction data
- */
-const getOKLinkTransactions = async (address, page, show, price) => {
-	try {
-		const t = Date.now();
-
-		// Use the OKLink endpoint that works for Sonic
-		const url = `https://www.oklink.com/api/explorer/v2/sonic/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-		const { data } = await axios.get(url, {
-			httpsAgent: agent,
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		// Check if we got a successful response
-		if ((data.code === "0" || data.code === 0) && data.data && data.data.hits) {
-			console.log(`✅ OKLink API success! Found ${data.data.hits.length} transactions out of ${data.data.total} total`);
-
-			const rawTransactions = data.data.hits.map((tx) => {
-				const value = parseFloat(tx.value);
-				const fiatValue = value * parseFloat(price);
-				const traffic = tx.from.toLowerCase() === address.toLowerCase() ? "OUT" : "IN";
-
-				return {
-					hash: tx.hash,
-					block: tx.blockHeight.toString(),
-					from: tx.from,
-					to: tx.to,
-					value: value.toString(),
-					fiatValue: fiatValue.toFixed(2),
-					gas: "0", // OKLink doesn't provide gas info in this endpoint
-					gasPrice: "0",
-					nonce: "0",
-					input: "0x",
-					blocktime: tx.blocktime,
-					traffic: traffic,
-					method: tx.method || "SONIC transfer",
-					status: tx.status === "0x1" ? "Success" : "Failed",
-					image: "https://s2.coinmarketcap.com/static/img/coins/64x64/3513.png",
-					date: tx.blocktime ? moment(tx.blocktime * 1000).format("YYYY-MM-DD HH:mm:ss") : "N/A",
-					age: tx.blocktime ? moment(tx.blocktime * 1000).fromNow() : "N/A",
-					txnFee: tx.fee ? parseFloat(tx.fee).toFixed(8) : "0",
-					confirmations: "1",
-				};
-			});
-
-			// Use standardized formatter for transactions
-			const transactions = sonicFormatter.formatTransactions(rawTransactions);
-
-			return {
-				pagination: {
-					records: data.data.total.toString(),
-					pages: Math.ceil(data.data.total / parseInt(show)).toString(),
-					page: page,
-				},
-				transactions: transactions,
-			};
-		} else if (data.code === "5005") {
-			// API_DECODE_ERROR - this might mean the endpoint exists but has issues
-			console.log("OKLink API returned decode error - endpoint exists but may have issues");
-			return null;
-		} else {
-			// Only log as error if there's actually an error message
-			if (data.msg || data.message) {
-				console.log(`OKLink API error: ${data.msg || data.message}`);
-			} else {
-				console.log(`OKLink API returned code ${data.code} with no error message`);
-			}
-			return null;
-		}
-	} catch (error) {
-		console.log("OKLink transactions failed:", error.message);
 		return null;
 	}
 };

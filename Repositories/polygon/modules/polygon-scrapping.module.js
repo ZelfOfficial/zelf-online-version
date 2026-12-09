@@ -14,7 +14,6 @@ const {
 } = require("../../../Core/naas-gateway-catalog");
 const config = require("../../../Core/config");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
 
 const baseUrl = "https://polygonscan.com";
 const instance = getCleanInstance(30000);
@@ -351,54 +350,6 @@ async function getNativeBalanceViaRpc(userAddress) {
 	}
 }
 
-// Fetch transactions via OKLink
-async function getOklinkTransactions(address, page, show, price) {
-	try {
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v2/polygon/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-
-		const { data } = await instance.get(url, {
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if ((data?.code === "0" || data?.code === 0) && data?.data?.hits) {
-			const hits = data.data.hits;
-
-			const transactions = hits.map((tx) => {
-				const value = Number(tx.value || 0);
-				const fiatValue = value * Number(price || 0);
-				const traffic = String(tx.from || "").toLowerCase() === String(address).toLowerCase() ? "OUT" : "IN";
-
-				return {
-					age: tx.blocktime ? moment(tx.blocktime * 1000).fromNow() : "",
-					amount: value ? String(value) : "0",
-					asset: "POL",
-					block: String(tx.blockHeight || ""),
-					date: tx.blocktime ? moment(tx.blocktime * 1000).format("YYYY-MM-DD HH:mm:ss") : "",
-					fiatAmount: fiatValue.toFixed(2),
-					from: tx.from,
-					hash: tx.hash,
-					method: tx.method || "Transfer",
-					to: tx.to,
-					traffic,
-					txnFee: tx.fee ? String(Number(tx.fee)) : "0",
-				};
-			});
-
-			return { pagination: { records: String(transactions.length), pages: "1", page: String(page) }, transactions };
-		}
-
-		return null;
-	} catch (error) {
-		logPolygonDebug("oklink_tx_error", error?.message || error);
-
-		return null;
-	}
-}
-
 // Fetch transactions via Polygonscan
 async function getPolygonscanTransactions(address, page, show, price) {
 	try {
@@ -446,68 +397,6 @@ async function getPolygonscanTransactions(address, page, show, price) {
 		logPolygonDebug("polygonscan_tx_error", error?.message || error);
 
 		return null;
-	}
-}
-
-// OKLink fallback: fetch ERC-20 token holdings for Polygon
-async function getOklinkFormattedTokens(address, limit = 100) {
-	try {
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v2/polygon/addresses/${address}/tokens?offset=0&limit=${limit}&t=${t}`;
-
-		const { data } = await instance.get(url, {
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if (!(data?.code === "0" || data?.code === 0) || !Array.isArray(data?.data?.hits)) return [];
-
-		const hits = data.data.hits;
-
-		const formatted = hits
-			.map((tok) => {
-				const addr = String(tok.contractAddress || "");
-
-				if (!addr) return null;
-
-				const decimals = parseInt(tok.decimals || 18);
-				const rawAmount = Number(tok.holdingAmount || 0);
-				const amount = rawAmount / Math.pow(10, decimals);
-
-				let price = Number(tok.price || 0);
-
-				if ((!price || price === 0) && (addr.toLowerCase() === USDC_BRIDGED || addr.toLowerCase() === USDC_NATIVE)) {
-					price = 1;
-				}
-
-				const fiatBalance = amount * price;
-				const meta = COMMON_TOKEN_METADATA_BY_ADDRESS_POLYGON.get(addr.toLowerCase()) || {};
-
-				return {
-					_amount: amount,
-					_fiatBalance: fiatBalance.toFixed(Math.min(decimals, 8)),
-					_price: price,
-					address: addr,
-					amount: amount.toFixed(Math.min(decimals, 12)),
-					decimals: decimals,
-					fiatBalance: fiatBalance,
-					image: tok.logo || meta.image || "",
-					name: tok.tokenName || tok.symbol || meta.name || "",
-					price: price,
-					symbol: tok.symbol || meta.symbol || "",
-					tokenType: "ERC-20",
-				};
-			})
-			.filter(Boolean)
-			.sort((a, b) => Number(b.fiatBalance) - Number(a.fiatBalance));
-
-		return formatted;
-	} catch (error) {
-		logPolygonDebug("oklink_tokens_error", error?.message || error);
-
-		return [];
 	}
 }
 
@@ -567,7 +456,7 @@ const getBalance = async (params) => {
 		} catch (_) {
 			blockscoutUp = false;
 
-			logPolygonDebug("blockscout_tokens_down_try_oklink");
+			logPolygonDebug("blockscout_tokens_down_using_rpc_curated");
 		}
 		const contractAddresses = erc20Items.map((item) => item?.token?.address).filter(Boolean);
 

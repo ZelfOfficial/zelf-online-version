@@ -15,7 +15,6 @@ const {
 	postNaasJsonRpcWith500Retries,
 } = require("../../../Core/naas-gateway-catalog");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
-const { get_ApiKey } = require("../../Solana/modules/oklink");
 const etherscanChains = require("../../etherscan/chains.json");
 const { getVerification, setVerification } = require("../../etherscan/modules/verification-cache.module");
 const { formatUnits } = require("ethers");
@@ -201,66 +200,6 @@ async function getCoinGeckoPricesForIds(ids) {
 		console.error({ coingecko_id_price_fetch_error: error?.message || error });
 
 		return new Map();
-	}
-}
-
-// OKLink fallback: fetch BEP-20 token holdings for BSC
-async function getOklinkFormattedTokens(address, limit = 100) {
-	try {
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v2/bsc/addresses/${address}/tokens?offset=0&limit=${limit}&t=${t}`;
-
-		const { data } = await instance.get(url, {
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if (!(data?.code === "0" || data?.code === 0) || !Array.isArray(data?.data?.hits)) return [];
-
-		const hits = data.data.hits;
-
-		const formatted = hits
-			.map((tok) => {
-				const addr = String(tok.contractAddress || "").toLowerCase();
-
-				if (!addr) return null;
-
-				const decimals = parseInt(tok.decimals || 18);
-				const rawAmount = Number(tok.holdingAmount || 0);
-				const amount = rawAmount / Math.pow(10, decimals);
-
-				let price = Number(tok.price || 0);
-
-				if ((!price || price === 0) && (addr === USDT || addr === USDC || addr === BUSD)) price = 1;
-
-				const fiatBalance = amount * price;
-				const meta = COMMON_TOKEN_METADATA_BY_ADDRESS_BSC.get(addr) || {};
-
-				return {
-					_amount: amount,
-					_fiatBalance: fiatBalance.toFixed(Math.min(decimals, 8)),
-					_price: price,
-					address: addr,
-					amount: amount.toFixed(Math.min(decimals, 12)),
-					decimals: decimals,
-					fiatBalance: fiatBalance,
-					image: tok.logo || meta.image || "",
-					name: tok.tokenName || tok.symbol || meta.name || "",
-					price: price,
-					symbol: tok.symbol || meta.symbol || "",
-					tokenType: "BEP-20",
-				};
-			})
-			.filter(Boolean)
-			.sort((a, b) => Number(b.fiatBalance) - Number(a.fiatBalance));
-
-		return formatted;
-	} catch (error) {
-		dbgBsc("oklink_tokens_error", error?.message || error);
-
-		return [];
 	}
 }
 
@@ -888,52 +827,6 @@ const getTransactionStatus = async (params) => {
 		throw error;
 	}
 };
-
-// Fetch BSC transactions via OKLink
-async function getOklinkBscTransactions(address, page, show, price) {
-	try {
-		const t = Date.now();
-		const url = `https://www.oklink.com/api/explorer/v2/bsc/addresses/${address}/transactionsByClassfy/condition?offset=${page}&limit=${show}&address=${address}&nonzeroValue=false&t=${t}`;
-		const { data } = await instance.get(url, {
-			headers: {
-				"X-Apikey": get_ApiKey().getApiKey(),
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
-			},
-		});
-
-		if ((data?.code === "0" || data?.code === 0) && data?.data?.hits) {
-			const hits = data.data.hits;
-			const transactions = hits.map((tx) => {
-				const value = Number(tx.value || 0);
-				const fiatValue = value * Number(price || 0);
-				const traffic = String(tx.from || "").toLowerCase() === String(address).toLowerCase() ? "OUT" : "IN";
-
-				return {
-					age: tx.blocktime ? new Date(tx.blocktime * 1000).toISOString() : "",
-					amount: value ? String(value) : "0",
-					asset: "BNB",
-					block: String(tx.blockHeight || ""),
-					date: tx.blocktime ? new Date(tx.blocktime * 1000).toISOString().replace("T", " ").slice(0, 19) : "",
-					fiatAmount: fiatValue.toFixed(2),
-					from: tx.from,
-					hash: tx.hash,
-					method: tx.method || "Transfer",
-					to: tx.to,
-					traffic,
-					txnFee: tx.fee ? String(Number(tx.fee)) : "0",
-				};
-			});
-
-			return { pagination: { records: String(transactions.length), pages: "1", page: String(page) }, transactions };
-		}
-
-		return null;
-	} catch (error) {
-		dbgBsc("oklink_tx_error", error?.message || error);
-
-		return null;
-	}
-}
 
 // Fetch BSC transactions via BscScan
 async function getBscscanTransactions(address, page, show, price) {
