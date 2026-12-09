@@ -40,13 +40,15 @@ const resolveDefaultSourceAddress = async (params) => {
 		console.error("solana solscan getAddress:", e?.message || e);
 	}
 
-	if (!looksEmpty(sourceAResult)) {
+	// El nodo respondio sin error: un saldo en cero ahi es real (billetera nueva o vacia), no una
+	// mentira del raspado. Solo se devuelve cuando ninguna otra fuente aporto fondos.
+	if (sourceAResult) {
 		return { response: sourceAResult, source: "sourceA" };
 	}
 
 	try {
 		const nativeOnly = await solanaSourceA.getNativeBalanceSummary(params);
-		if (!looksEmpty(nativeOnly)) {
+		if (nativeOnly) {
 			return {
 				response: { ...nativeOnly, tokensIncomplete: true },
 				source: "sourceA_native",

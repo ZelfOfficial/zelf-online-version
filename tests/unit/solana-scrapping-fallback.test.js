@@ -69,4 +69,33 @@ describe("solana-scrapping getAddress", () => {
         expect(solanaSourceA.getAddress).toHaveBeenCalledTimes(1);
         expect(solanaSourceA.getNativeBalanceSummary).toHaveBeenCalledTimes(1);
     });
+    it("returns the node's zero balance for a new empty wallet instead of a 502", async () => {
+        const empty = { address: "wallet", balance: "0", tokenHoldings: { tokens: [{ amount: 0, symbol: "SOL" }] } };
+        solanaSourceA.getAddress.mockResolvedValue(empty);
+
+        const result = await getAddress({ id: "wallet" });
+
+        expect(result.source).toBe("sourceA");
+        expect(result.balance).toBe("0");
+    });
+
+    it("prefers a funded scraper result over the node's zero balance", async () => {
+        solanaSourceA.getAddress.mockResolvedValue({ address: "wallet", balance: "0", tokenHoldings: { tokens: [] } });
+        solscan.getAddress.mockResolvedValue({ address: "wallet", balance: "3", tokenHoldings: { tokens: [{ amount: 3, symbol: "SOL" }] } });
+
+        const result = await getAddress({ id: "wallet" });
+
+        expect(result.source).toBe("solscan");
+        expect(result.balance).toBe("3");
+    });
+
+    it("returns the native zero balance when only the balance call answers", async () => {
+        solanaSourceA.getAddress.mockResolvedValue(null);
+        solanaSourceA.getNativeBalanceSummary.mockResolvedValue({ address: "wallet", balance: "0", tokenHoldings: { tokens: [] } });
+
+        const result = await getAddress({ id: "wallet" });
+
+        expect(result.source).toBe("sourceA_native");
+        expect(result.tokensIncomplete).toBe(true);
+    });
 });
