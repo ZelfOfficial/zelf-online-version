@@ -216,6 +216,14 @@ const enrichTxRows = async (rows, owner, priceSol = 0) => {
 	return rows;
 };
 
+/**
+ * Detalle de una transaccion (`getTransaction` con `jsonParsed`) leido del nodo de NaaS,
+ * con el RPC de respaldo. Devuelve null cuando el nodo todavia no la conoce.
+ * @param {string} signature
+ */
+const getParsedTransaction = async (signature) =>
+	rpcCall("getTransaction", [signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" }]);
+
 const getSignatures = async (address, limit) => {
 	const cap = Math.min(1000, Math.max(1, limit || 25));
 	const result = await rpcCall("getSignaturesForAddress", [address, { limit: cap }]);
@@ -379,6 +387,7 @@ const getTransactions = async (params, query) => {
 
 module.exports = {
 	enrichTxRows,
+	getParsedTransaction,
 	solanaBookBase,
 	getNativeBalanceSummary,
 	getAddress,

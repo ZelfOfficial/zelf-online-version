@@ -6,6 +6,10 @@ const solscan = require("./solscan");
 const solanaSourceA = require("./solana-source-a-rpc.module");
 const moment = require("moment");
 const { getTickerPrice } = require("../../binance/modules/binance.module");
+const { summarizeParsedTransaction } = require("./solana-tx-summary");
+const { getKnownSplDisplay } = require("./solana-spl-known-metadata");
+
+const LAMPORTS_PER_SOL = 1e9;
 
 /**
  * oklink raspa el sitio de OKLink con selectores de CSS. Cuando la pagina cambia (o
@@ -135,66 +139,108 @@ const getTokens = async (params, query) => {
 	return { total: 0, balance: 0, fiatBalance: 0, tokens: [] };
 };
 
-const getTransaction = async (params, query) => {
+const accountKey = (key) => (typeof key === "string" ? key : key?.pubkey || "");
+
+const transactionError = (code, status) => {
+	const error = new Error(code);
+	error.status = status;
+	return error;
+};
+
+/**
+ * Datos complementarios de OKLink (logo, simbolo, acciones internas). Son opcionales:
+ * cuando OKLink rechaza la consulta, el detalle se arma solo con lo que devuelve el nodo.
+ */
+const getOklinkMainAction = async (params, query) => {
 	try {
-		const [txData] = await oklink.getTransaction(params, query);
-
-		const tokens = txData?.innerMainAction?.innerMainAction || [];
-
-		let body = JSON.stringify({
-			method: "getTransaction",
-			jsonrpc: "2.0",
-			params: [
-				params.id,
-				{
-					encoding: "jsonParsed",
-					commitment: "confirmed",
-					maxSupportedTransactionVersion: 0,
-				},
-			],
-			id: "57cfb101-62b9-4ab0-b33e-0914f9121075",
-		});
-
-		const { data } = await instance.post(`https://explorer-api.mainnet-beta.solana.com`, body, {
-			headers: {
-				origin: "https://explorer.solana.com",
-				"Content-Type": "application/json",
-			},
-		});
-
-		const { price: price } = await getTickerPrice({ symbol: "SOL" });
-		const status = data.result?.meta?.status?.Ok === null ? "Success" : "Failed";
-		const block = data.result?.slot?.toString();
-		const timestamp = data.result?.blockTime.toString();
-		const transactionFeeNetwork = data.result?.meta?.fee.toString();
-		const date = moment.unix(timestamp);
-
-		return {
-			_status: data.result.meta.status,
-			age: date.fromNow(),
-			amount: txData?.lamports,
-			block,
-			date: date.format("YYYY-MM-DD HH:mm:ss"),
-			fiatAmount: txData?.lamports * price,
-			from: txData?.from,
-			hash: params.id,
-			id: params.id,
-			image: txData?.logoUrl,
-			network: "solana",
-			status,
-			symbol: txData?.symbol,
-			timestamp,
-			to: txData?.to,
-			tokensTransferred: formatSolanaTransfers(tokens),
-			transactionFee: (transactionFeeNetwork / 1000000000).toString(),
-			transactionFeeFiat: ((transactionFeeNetwork / 1000000000) * price).toString(),
-			transactionType: tokens.length ? "swap" : "transfer",
-		};
-	} catch (error) {
-		console.error({ error });
-
-		throw new Error("500");
+		const result = await oklink.getTransaction(params, query);
+		return Array.isArray(result) ? result[0] || null : null;
+	} catch (e) {
+		console.error("solana oklink getTransaction:", e?.message || e);
+		return null;
 	}
+};
+
+const getSolPrice = async () => {
+	try {
+		const { price } = await getTickerPrice({ symbol: "SOL" });
+		return Number(price) || 0;
+	} catch (e) {
+		return 0;
+	}
+};
+
+/**
+ * Detalle de una transaccion de Solana. La fuente principal es el nodo (NaaS, con el RPC de
+ * respaldo); OKLink solo agrega datos de presentacion cuando responde.
+ * @param {Object} params
+ * @param {Object} [query]
+ */
+const getTransaction = async (params, query) => {
+	let tx;
+
+	try {
+		tx = await solanaSourceA.getParsedTransaction(params.id);
+	} catch (e) {
+		console.error("solana getTransaction rpc:", e?.message || e);
+		throw transactionError("SOLANA_TRANSACTION_UNAVAILABLE", 502);
+	}
+
+	if (!tx?.meta) throw transactionError("SOLANA_TRANSACTION_NOT_FOUND", 404);
+
+	const [txData, price] = await Promise.all([getOklinkMainAction(params, query), getSolPrice()]);
+
+	const tokens = txData?.innerMainAction?.innerMainAction || [];
+
+	const keys = (tx.transaction?.message?.accountKeys || []).map(accountKey);
+	const feePayer = keys[0] || "";
+	const summary = summarizeParsedTransaction(tx, feePayer);
+
+	const timestamp = tx.blockTime != null ? tx.blockTime.toString() : "";
+	const date = timestamp ? moment.unix(Number(timestamp)) : null;
+	const fee = Number(tx.meta.fee || 0) / LAMPORTS_PER_SOL;
+
+	const amount = txData?.lamports ?? summary?.amount ?? 0;
+	const symbol = txData?.symbol || summary?.asset || "SOL";
+	const isSol = symbol === "SOL";
+
+	const tokensTransferred = tokens.length
+		? formatSolanaTransfers(tokens)
+		: summary?.tokenMint
+			? [
+					{
+						amount: summary.amount.toString(),
+						from: summary.from,
+						icon: getKnownSplDisplay(summary.tokenMint)?.image || "",
+						network: "solana",
+						symbol: summary.asset,
+						to: summary.to,
+						token: getKnownSplDisplay(summary.tokenMint)?.name || summary.asset,
+					},
+				]
+			: [];
+
+	return {
+		_status: tx.meta.status,
+		age: date ? date.fromNow() : "",
+		amount,
+		block: tx.slot?.toString(),
+		date: date ? date.format("YYYY-MM-DD HH:mm:ss") : "",
+		fiatAmount: isSol ? Number(amount) * price : 0,
+		from: txData?.from || summary?.from || feePayer,
+		hash: params.id,
+		id: params.id,
+		image: txData?.logoUrl,
+		network: "solana",
+		status: tx.meta.err == null ? "Success" : "Failed",
+		symbol,
+		timestamp,
+		to: txData?.to || summary?.to || "",
+		tokensTransferred,
+		transactionFee: fee.toString(),
+		transactionFeeFiat: (fee * price).toString(),
+		transactionType: tokens.length ? "swap" : "transfer",
+	};
 };
 
 const getTransactions = async (params, query) => {
