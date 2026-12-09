@@ -51,6 +51,8 @@ All endpoints require the existing session JWT.
 | `GET` | `/api/aptos/transaction/:hash` | Transaction state/detail |
 | `POST` | `/api/aptos/transfer/estimate` | Simulate a native APT transfer without a mnemonic or signature |
 | `POST` | `/api/aptos/transfer/send` | Compatibility flow that derives, signs and broadcasts through the authenticated backend |
+| `POST` | `/api/aptos/transfer/asset/estimate` | Simulate a token transfer (fungible asset such as USDt, or a coin) without a mnemonic |
+| `POST` | `/api/aptos/transfer/asset` | Same compatibility flow as `/transfer/send`, for tokens; the fee is paid in APT |
 
 ### Gas estimate
 
@@ -80,6 +82,26 @@ Request:
 ```
 
 The endpoint simulates before signing. It never returns a private key, mnemonic or signed bytes. With `waitForConfirmation: false` it returns `status: "pending"` and `txHash`; clients poll the transaction-detail endpoint. With `true`, it waits for Fullnode confirmation within `APTOS_TIMEOUT_MS`.
+
+### Send a token (USDt and other assets)
+
+Request:
+
+```json
+{
+  "mnemonic": "encrypted/secure-channel value resolved by the calling client flow",
+  "toAddress": "0x...",
+  "amount": "10.5",
+  "assetType": "0x357b0b74bc833e95a115ad22604854d6b0fca151cecd94111770e5d6ffc9dc2b",
+  "waitForConfirmation": true
+}
+```
+
+- `assetType` is the `address_token` the dashboard returns: a fungible-asset metadata address (`0x…`, moved with `0x1::primary_fungible_store::transfer`) or a legacy coin type (`0x…::module::Struct`, moved with `0x1::aptos_account::transfer_coins`). Native APT (`0xa`, `0x1::aptos_coin::AptosCoin`) is rejected with `409 aptos_asset_is_native_use_transfer_send`.
+- `amount` is in the token's own units. Decimals are read on-chain (`fungible_asset::decimals` or `coin::decimals`), never taken from the client.
+- The response has the gas fields of the native send plus `amount`, `amountAtomic`, `assetType`, `decimals`, `status`, `success`, `txHash` and `version`.
+- Errors the user can fix come back as `422` with a `code`: `aptos_insufficient_apt_for_fee` (no APT for the network fee) and `aptos_insufficient_token_balance`. An unknown asset is `404 aptos_asset_not_found`; a bad type is `400 aptos_asset_type_invalid`.
+- It is a separate route on purpose. `/transfer/send` ignores unknown fields, so a token request sent there would move APT. Clients send tokens without `amountApt`, so an older backend without this route answers `404` and nothing moves.
 
 ## Signing responsibility
 

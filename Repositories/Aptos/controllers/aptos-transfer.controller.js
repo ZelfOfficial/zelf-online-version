@@ -23,7 +23,31 @@ const send = async (ctx) => {
     }
 };
 
+const estimateAsset = async (ctx) => {
+    try {
+        const { fromAddress, toAddress, amount, assetType } = ctx.request.body;
+        ctx.body = { data: await Module.estimateAssetTransfer({ fromAddress, toAddress, amount, assetType }) };
+    } catch (error) {
+        const exception = errorHandler(error);
+        ctx.status = exception.status || 500;
+        ctx.body = { code: exception.code, message: exception.message };
+    }
+};
+
+const sendAsset = async (ctx) => {
+    try {
+        const { mnemonic, toAddress, amount, assetType, waitForConfirmation } = ctx.request.body;
+        ctx.body = { data: await Module.sendAssetTransfer({ mnemonic, toAddress, amount, assetType, waitForConfirmation }) };
+    } catch (error) {
+        const exception = errorHandler(error);
+        ctx.status = exception.status || 500;
+        ctx.body = { code: exception.code, message: exception.message };
+    }
+};
+
 module.exports = {
     estimate,
+    estimateAsset,
     send,
+    sendAsset,
 };
