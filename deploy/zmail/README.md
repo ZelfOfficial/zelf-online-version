@@ -22,7 +22,7 @@ Nueva comprobación de sólo lectura el 2026-12-09: la huella del host coincide 
   - logs a stdout (`logs/stalwart.log`);
   - el administrador `postmaster@zelf.test` y una API key de servicio.
 - **Aislamiento:** nada escucha fuera del servidor y no hay MX ni DNS, así que ningún mensaje sale de `zelf.test`.
-- **Arranque tras reinicio:** no está configurado (cron o systemd).
+- **Arranque tras reinicio:** el servicio systemd `zmail-stalwart` corre como `forge` y está habilitado al iniciar. Andrés lo instaló con sudo (`install-root.sh`). Con el servicio activo, `run.sh` se niega a arrancar una segunda copia; para el modo recuperación hay que detener antes el servicio.
 
 Resultados, con un túnel SSH desde la Mac a `127.0.0.1:18082`:
 
