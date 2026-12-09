@@ -20,4 +20,13 @@ module.exports = (server) => {
     server.get(`${PATH}/transaction/:id`, SessionMiddleware.validateJWT, ScrappingController.transaction);
     server.post(`${PATH}/transfer/estimate`, SessionMiddleware.validateJWT, Middleware.validateEstimateTransfer, TransferController.estimate);
     server.post(`${PATH}/transfer/send`, SessionMiddleware.validateJWT, Middleware.validateSendTransfer, TransferController.send);
+    // Tokens (fungible assets such as USDt, or coins). Separate route: /transfer/send ignores unknown
+    // fields and would move APT if a token request ever reached it.
+    server.post(
+        `${PATH}/transfer/asset/estimate`,
+        SessionMiddleware.validateJWT,
+        Middleware.validateEstimateAssetTransfer,
+        TransferController.estimateAsset
+    );
+    server.post(`${PATH}/transfer/asset`, SessionMiddleware.validateJWT, Middleware.validateSendAssetTransfer, TransferController.sendAsset);
 };
