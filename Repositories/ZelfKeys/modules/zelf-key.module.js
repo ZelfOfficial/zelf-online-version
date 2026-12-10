@@ -606,7 +606,15 @@ const storeData = async (data, authToken) => {
 
         let capacityDecision = null;
         if (type === "password" || type === "zotp") {
-            capacityDecision = await assertVaultCapacity(type, data, authToken, ownership?.publicData);
+            try {
+                capacityDecision = await assertVaultCapacity(type, data, authToken, ownership?.publicData);
+            } catch (error) {
+                if (allowPasswordOverflow(type, data) && isPlanLimitReached(error)) {
+                    capacityDecision = { allowed: true, isUpdate: false, replacedId: null, planOverflow: true };
+                } else {
+                    throw error;
+                }
+            }
         }
 
         const { metadata, publicData, fullTagName, protection } = await createMetadataAndPublicData(
@@ -692,7 +700,15 @@ const retireReplacedRecord = async (replacedId, stored) => {
     }
 };
 
-const openPasswordCapacity = async (authToken, tagPublicData) => {
+const isPlanLimitReached = (error) => error?.clientCode === "ERR_PLAN_LIMIT_REACHED";
+
+/**
+ * A migration/import may store every password. Manual saves still stop at the cap.
+ * Opening a row past the cap is refused later (`planLocked` / ERR_PLAN_ITEM_LOCKED).
+ */
+const allowPasswordOverflow = (kind, data) => kind === "password" && data?.allowPlanOverflow === true;
+
+const openPasswordCapacity = async (authToken, tagPublicData, { allowPlanOverflow = false } = {}) => {
     const listed = await listData({ category: "password" }, authToken);
     const items = listed.data || [];
     let used = listed.totalCount || items.length;
@@ -727,7 +743,12 @@ const openPasswordCapacity = async (authToken, tagPublicData) => {
                 isUpdate,
                 domainConfig: entitlement.domainConfig,
             });
-            if (!decision.allowed) throw PlanLimits.limitReachedError(decision);
+            if (!decision.allowed) {
+                if (allowPlanOverflow && !isUpdate) {
+                    return { ...decision, allowed: true, planOverflow: true, isUpdate: false, replacedId: null };
+                }
+                throw PlanLimits.limitReachedError(decision);
+            }
             return { ...decision, isUpdate, replacedId: isUpdate ? replacedId : null };
         },
         commit(decision) {
@@ -795,7 +816,9 @@ const storePasswordsBulk = async (data, authToken) => {
         ...data,
         verifiedOwnerOnly: true,
     });
-    const capacity = await openPasswordCapacity(authToken, ownership?.publicData);
+    const capacity = await openPasswordCapacity(authToken, ownership?.publicData, {
+        allowPlanOverflow: allowPasswordOverflow("password", data),
+    });
 
     const batchProtection = resolveProtection(data.protection);
     assertProtectionStoreRules(batchProtection, decryptedParams.password);
@@ -864,6 +887,24 @@ const storePasswordsBulk = async (data, authToken) => {
  * @param {string} [data.type] - Record type (password, notes, credit_card, ...)
  * @returns {Promise<Object>}
  */
+const assertPasswordRowOpen = async (id, authToken) => {
+    const listed = await listData({ category: "password", annotatePlanLocks: true }, authToken);
+    const row = (listed.data || []).find((item) => item.id === id || item.cid === id);
+
+    if (row?.planLocked) {
+        throw PlanLimits.itemLockedError(
+            row.planLock || {
+                kind: "password",
+                count: listed.totalCount || 0,
+                limit: null,
+                plan: "free",
+                tokenCost: 0,
+                extraSlots: 0,
+            },
+        );
+    }
+};
+
 const retrieveData = async (data, authToken) => {
     const { zelfProof, type, clientPublicKey } = data;
 
@@ -889,6 +930,10 @@ const retrieveData = async (data, authToken) => {
         }
     } else {
         decryptedParams.password = undefined;
+    }
+
+    if (data.id && (!type || type === "password")) {
+        await assertPasswordRowOpen(data.id, authToken);
     }
 
     try {
@@ -1230,11 +1275,15 @@ const listData = async (data, authToken) => {
             }
         }
 
+        const visible = data.annotatePlanLocks && category === "password"
+            ? await PlanLimits.withPasswordViewLocks(results, authToken)
+            : results;
+
         return {
             success: true,
-            message: `Found ${results.length} items in category: ${category}`,
+            message: `Found ${visible.length} items in category: ${category}`,
             category,
-            data: results,
+            data: visible,
             timestamp: new Date().toISOString(),
             fullTagName,
             searchCategory: searchCategories[0],
