@@ -168,6 +168,62 @@ const remapZelfKeyCaughtError = (error) => {
     throw error;
 };
 
+const identityPart = (value) => String(value ?? "").trim().toLowerCase();
+
+/** Same rule as the extension: issuer + account, case-insensitive. Empty issuer is "unknown". */
+const zotpAccountIdentity = (issuer, username) => `${identityPart(issuer) || "unknown"}\0${identityPart(username)}`;
+
+const passwordLoginIdentity = (website, username) => `${identityPart(website)}\0${identityPart(username)}`;
+
+const duplicateItemError = (code, message, details) => {
+    const error = new Error(`409:${code}`);
+    error.status = 409;
+    error.clientCode = code;
+    error.clientMessage = message;
+    error.details = details;
+    return error;
+};
+
+const isSameStoredRecord = (row, replacedId) => Boolean(replacedId) && (row?.id === replacedId || row?.cid === replacedId);
+
+/**
+ * Reject a second password with the same website and username, or a second 2FA
+ * with the same issuer and account. An edit of that same record is allowed.
+ * @param {"password"|"zotp"|string} type
+ * @param {Object} data
+ * @param {Object} authToken
+ * @param {string|null} replacedId
+ * @param {Set<string>} [seenInRequest]
+ */
+const assertUniqueVaultItem = async (type, data, authToken, replacedId, seenInRequest) => {
+    if (type !== "password" && type !== "zotp") return;
+
+    const key = type === "zotp" ? zotpAccountIdentity(data.issuer, data.username) : passwordLoginIdentity(data.website, data.username);
+    const code = type === "zotp" ? "ERR_ZOTP_ALREADY_EXISTS" : "ERR_PASSWORD_ALREADY_EXISTS";
+    const message =
+        type === "zotp"
+            ? "A 2FA account with this issuer and account already exists"
+            : "A password for this website and username already exists";
+
+    if (type === "password" && (!identityPart(data.website) || !identityPart(data.username))) return;
+    if (type === "zotp" && !identityPart(data.username)) return;
+
+    if (seenInRequest?.has(key)) {
+        throw duplicateItemError(code, message, {});
+    }
+
+    const listed = await listData({ category: type }, authToken);
+    const hit = (listed.data || []).find((row) => {
+        const publicData = row.publicData || {};
+        const rowKey = type === "zotp" ? zotpAccountIdentity(publicData.issuer, publicData.username) : passwordLoginIdentity(publicData.website, publicData.username);
+        return rowKey === key;
+    });
+
+    if (hit && !isSameStoredRecord(hit, replacedId)) {
+        throw duplicateItemError(code, message, { id: hit.id || hit.cid || null });
+    }
+};
+
 const normalizeOptionalString = (value) => {
     const trimmed = typeof value === "string" ? value.trim() : "";
     return trimmed || undefined;
@@ -632,6 +688,8 @@ const storeData = async (data, authToken) => {
             }
         }
 
+        await assertUniqueVaultItem(type, data, authToken, capacityDecision?.replacedId || null);
+
         const { metadata, publicData, fullTagName, protection } = await createMetadataAndPublicData(
             type,
             { ...data, faceBase64, ...decryptedSensitiveData },
@@ -850,6 +908,7 @@ const storePasswordsBulk = async (data, authToken) => {
 
     const success = [];
     const failed = [];
+    const seenLogins = new Set();
     // Two batches sent in the same minute would otherwise reuse `${tag}_H{h}M{m}_${index}`.
     const batchTag = Date.now().toString(36);
 
@@ -868,9 +927,11 @@ const storePasswordsBulk = async (data, authToken) => {
 
         try {
             const decision = capacity.take(item);
+            await assertUniqueVaultItem("password", item, authToken, decision.replacedId || null, seenLogins);
             const stored = await _storePasswordRecord(item, authToken, sharedContext, `${batchTag}_${index}`);
             await retireReplacedRecord(decision.replacedId, stored);
             capacity.commit(decision);
+            seenLogins.add(passwordLoginIdentity(item.website, item.username));
             success.push({
                 index,
                 ...stored,
