@@ -113,6 +113,8 @@ const schemas = {
 		id: string().optional().allow(""),
 		cid: string().optional().allow(""),
 		recordId: string().optional().allow(""),
+		// Import/migration only. Manual saves omit it and still stop at the plan cap.
+		allowPlanOverflow: boolean().optional(),
 	},
 	bulkPasswords: {
 		faceBase64: string().required(),
@@ -120,6 +122,7 @@ const schemas = {
 		zelfIdPassword: string().optional().allow(""),
 		removePGP: boolean().optional(),
 		protection: protectionField,
+		allowPlanOverflow: boolean().optional(),
 		// Rows are validated one by one in the module, so a bad row comes back in
 		// `failed[]` with its index instead of rejecting the whole batch with 409.
 		passwords: array().items(object().unknown(true)).min(1).max(BULK_PASSWORDS_MAX).required(),
@@ -189,6 +192,7 @@ const schemas = {
 		removePGP: boolean().optional(),
 		publicData: object().optional(),
 		protection: protectionField,
+		id: string().optional().allow(""),
 	},
 	retrieveZOTPs: {
 		faceBase64: string().required(),

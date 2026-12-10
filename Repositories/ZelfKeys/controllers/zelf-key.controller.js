@@ -133,7 +133,11 @@ const retrieveData = async (ctx) => {
 
 		ctx.status = _exception.status;
 
-		ctx.body = { message: _exception.message, code: _exception.code };
+		ctx.body = {
+			message: _exception.message,
+			code: _exception.code,
+			...(error?.details && typeof error.details === "object" ? error.details : {}),
+		};
 	}
 };
 
@@ -191,7 +195,7 @@ const getProof = async (ctx) => {
 
 const listData = async (ctx) => {
 	try {
-		const data = await Module.listData(ctx.request.query, ctx.state.user);
+		const data = await Module.listData({ ...ctx.request.query, annotatePlanLocks: true }, ctx.state.user);
 
 		ctx.body = { data };
 	} catch (error) {

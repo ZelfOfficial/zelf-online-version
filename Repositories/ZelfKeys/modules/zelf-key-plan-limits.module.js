@@ -451,6 +451,94 @@ const limitReachedError = (decision) =>
         extraSlots: decision.extraSlots,
     });
 
+const itemLockedError = (decision) =>
+    planError(409, "ERR_PLAN_ITEM_LOCKED", "Plan item locked", {
+        kind: decision.kind,
+        count: decision.count,
+        limit: decision.limit,
+        plan: decision.plan,
+        tokenCost: decision.tokenCost,
+        extraSlots: decision.extraSlots,
+    });
+
+const passwordRowTime = (item) => {
+    const raw = item?.publicData?.timestamp || item?.createdAt || item?.timestamp || "";
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const passwordRowId = (item) => item?.id || item?.cid || "";
+
+/**
+ * Oldest passwords stay open. `limit === null` (unlimited plan) opens every row.
+ * `limit` is the plan cap plus active extra slots from evaluateLimit, which reads
+ * the domain license (`zelfkeys.planLimits`). Nothing here hard-codes a count.
+ * @param {Array} items
+ * @param {number|null} limit
+ * @returns {Set<string>}
+ */
+const passwordViewLockIds = (items, limit) => {
+    if (limit == null) return new Set();
+    const cap = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
+    const ordered = [...(Array.isArray(items) ? items : [])].sort((a, b) => {
+        const delta = passwordRowTime(a) - passwordRowTime(b);
+        if (delta !== 0) return delta;
+        return String(passwordRowId(a)).localeCompare(String(passwordRowId(b)));
+    });
+    return new Set(ordered.slice(cap).map(passwordRowId).filter(Boolean));
+};
+
+const annotatePasswordViewLocks = (items, decision) => {
+    const locked = passwordViewLockIds(items, decision?.limit ?? null);
+    return (Array.isArray(items) ? items : []).map((item) => {
+        const id = passwordRowId(item);
+        const planLocked = Boolean(id && locked.has(id));
+        return {
+            ...item,
+            planLocked,
+            ...(planLocked ? { planLock: presentLimitDecision(decision) } : {}),
+        };
+    });
+};
+
+const presentLimitDecision = (decision) => ({
+    kind: decision?.kind || "password",
+    count: decision?.count || 0,
+    limit: decision?.limit ?? null,
+    plan: decision?.plan || "free",
+    tokenCost: decision?.tokenCost || 0,
+    extraSlots: decision?.extraSlots || 0,
+});
+
+/**
+ * Which password rows the current plan can open. A lookup failure leaves every row open:
+ * a missing license read must not hide passwords the owner could already open.
+ * @param {Array} items
+ * @param {Object} authUser
+ * @returns {Promise<Array>}
+ */
+const withPasswordViewLocks = async (items, authUser) => {
+    try {
+        const entitlement = await resolveEntitlement(authUser, { allowIdentifierOwner: true });
+        if (!entitlement) return (items || []).map((item) => ({ ...item, planLocked: false }));
+
+        const account = await loadAccount(entitlement.identity.zelfName);
+        const decision = evaluateLimit({
+            plan: entitlement.plan,
+            kind: "password",
+            used: Array.isArray(items) ? items.length : 0,
+            slots: account.slots,
+            isUpdate: false,
+            domainConfig: entitlement.domainConfig,
+        });
+
+        return annotatePasswordViewLocks(items, decision);
+    } catch (error) {
+        console.error("password view lock skipped", error?.clientCode || error?.message);
+        return items;
+    }
+};
+
 const assertCanAdd = async ({ authUser, kind, used, items, item, tagPublicData, domainConfig, now, subscriptionPlan }) => {
     const entitlement = await resolveEntitlement(authUser, {
         tagPublicData: tagPublicData ?? null,
@@ -945,6 +1033,7 @@ module.exports = {
     PLAN_RANK,
     activeSlots,
     applySubscriptionPlan,
+    annotatePasswordViewLocks,
     assertCanAdd,
     assertIdempotencyKey,
     buildUsage,
@@ -954,6 +1043,7 @@ module.exports = {
     findEditTarget,
     getPlanUsage,
     isItemUpdate,
+    itemLockedError,
     limitReachedError,
     normalizeKind,
     limitsForPlan,
@@ -974,4 +1064,5 @@ module.exports = {
     spendableBalance,
     tokensForUsd,
     vaultPlanFromTag,
+    withPasswordViewLocks,
 };

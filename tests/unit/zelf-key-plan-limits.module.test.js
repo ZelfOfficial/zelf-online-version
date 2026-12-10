@@ -924,3 +924,50 @@ describe("POST /slots validation codes", () => {
         expect(ctx.body.code).toBe("ERR_IDEMPOTENCY_KEY_INVALID");
     });
 });
+
+describe("password view locks follow the license cap", () => {
+    const domainConfig = { zelfkeys: { planLimits: { free: { passwords: 2 }, unlimited: { passwords: null } } } };
+
+    test("the oldest rows stay open and the rest are locked", () => {
+        const decision = PlanLimits.evaluateLimit({
+            plan: "free",
+            kind: "password",
+            used: 3,
+            slots: [],
+            domainConfig,
+        });
+        expect(decision.planLimit).toBe(2);
+        expect(decision.limit).toBe(2);
+
+        const annotated = PlanLimits.annotatePasswordViewLocks(
+            [
+                { id: "new", publicData: { timestamp: "2026-03-01T00:00:00.000Z" } },
+                { id: "old", publicData: { timestamp: "2026-01-01T00:00:00.000Z" } },
+                { id: "mid", publicData: { timestamp: "2026-02-01T00:00:00.000Z" } },
+            ],
+            decision,
+        );
+
+        expect(annotated.find((item) => item.id === "old").planLocked).toBe(false);
+        expect(annotated.find((item) => item.id === "mid").planLocked).toBe(false);
+        expect(annotated.find((item) => item.id === "new").planLocked).toBe(true);
+        expect(annotated.find((item) => item.id === "new").planLock).toMatchObject({
+            kind: "password",
+            limit: 2,
+            plan: "free",
+        });
+    });
+
+    test("a null license cap locks nothing", () => {
+        const decision = PlanLimits.evaluateLimit({
+            plan: "unlimited",
+            kind: "password",
+            used: 40,
+            slots: [],
+            domainConfig,
+        });
+        expect(decision.limit).toBeNull();
+        const annotated = PlanLimits.annotatePasswordViewLocks([{ id: "a" }, { id: "b" }], decision);
+        expect(annotated.every((item) => item.planLocked === false)).toBe(true);
+    });
+});
