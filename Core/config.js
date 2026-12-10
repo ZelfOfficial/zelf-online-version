@@ -899,6 +899,8 @@ const configuration = {
             /** SHA-256 digest of accepted face payloads; TTL for replay detection. */
             enabled: process.env.FACE_REPLAY_DETECTION_ENABLED !== "false",
             retentionDays: Math.max(1, Number(process.env.FACE_REPLAY_RETENTION_DAYS) || 7),
+            /** Bulk password import: the same capture is accepted for every batch of one importId this long. */
+            importWindowMinutes: Math.min(60, Math.max(1, Number(process.env.FACE_REPLAY_IMPORT_WINDOW_MINUTES) || 15)),
         },
     },
     /**

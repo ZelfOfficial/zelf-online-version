@@ -123,6 +123,9 @@ const schemas = {
 		removePGP: boolean().optional(),
 		protection: protectionField,
 		allowPlanOverflow: boolean().optional(),
+		// One id for every batch of the same import; the face gate accepts the same capture again
+		// for that import only (zelf-extension#209).
+		importId: string().optional().pattern(/^[A-Za-z0-9_-]{8,64}$/),
 		// Rows are validated one by one in the module, so a bad row comes back in
 		// `failed[]` with its index instead of rejecting the whole batch with 409.
 		passwords: array().items(object().unknown(true)).min(1).max(BULK_PASSWORDS_MAX).required(),
