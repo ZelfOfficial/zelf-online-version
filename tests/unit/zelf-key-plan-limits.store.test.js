@@ -408,8 +408,8 @@ describe("Zelf Keys store enforces plan limits", () => {
         const ipfsModule = require("../../Repositories/ZelfKeys/modules/zelf-key-ipfs.module");
 
         await expect(ZelfKeyModule.storeData(passwordBody(clientNames), claimOnly)).rejects.toMatchObject({
-            status: 401,
-            clientCode: "ERR_ZELF_IDENTITY_REQUIRED",
+            status: 403,
+            clientCode: "ZELF_NAME_MISMATCH",
         });
         await expect(
             ZelfKeyModule.storePasswordsBulk(
@@ -421,8 +421,8 @@ describe("Zelf Keys store enforces plan limits", () => {
                 claimOnly,
             ),
         ).rejects.toMatchObject({
-            status: 401,
-            clientCode: "ERR_ZELF_IDENTITY_REQUIRED",
+            status: 403,
+            clientCode: "ZELF_NAME_MISMATCH",
         });
         await expect(
             ZelfKeyModule.createMetadataAndPublicData("notes", { title: "Note", keyValuePairs: { note: "a" }, ...clientNames }, claimOnly),
@@ -440,7 +440,6 @@ describe("Zelf Keys store enforces plan limits", () => {
             clientCode: "ERR_ZELF_IDENTITY_REQUIRED",
         });
 
-        expect(TagsModule.decryptTag).not.toHaveBeenCalled();
         expect(ZelfProofModule.encrypt).not.toHaveBeenCalled();
         expect(ipfsModule.saveZelfKey).not.toHaveBeenCalled();
         expect(IPFS.pinFile).not.toHaveBeenCalled();

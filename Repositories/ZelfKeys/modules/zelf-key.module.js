@@ -46,6 +46,19 @@ const throwZelfIdentityRequired = () => {
     throw error;
 };
 
+const throwSessionNotVerified = () => {
+    const error = new Error("403:ERR_SESSION_NOT_VERIFIED");
+    error.status = 403;
+    error.clientCode = "ERR_SESSION_NOT_VERIFIED";
+    error.clientMessage = "Session is not verified for this wallet";
+    throw error;
+};
+
+const requestHasFace = (data) => typeof data?.faceBase64 === "string" && data.faceBase64.trim() !== "";
+
+/** A hydrated session is verified only while `tagName` was copied from the stamp. A claim is not enough. */
+const hasVerifiedStoreOwner = (authToken) => Boolean(firstNamed(authToken, ["verifiedTagName", "tagName"]));
+
 const partsFromRawName = (raw, domainHint) => {
     const domain = domainHint || "zelf";
     const normalized = normalizeZelfName(String(raw).trim(), domain);
@@ -565,7 +578,7 @@ const getShortTimestamp = () => {
  */
 const storeData = async (data, authToken) => {
     try {
-        verifiedOwnerParts(authToken);
+        const proved = await ensureStoreOwner(data, authToken);
 
         const { type, domain } = data;
 
@@ -599,10 +612,12 @@ const storeData = async (data, authToken) => {
 
         const faceBase64 = decryptedParams.face;
 
-        const ownership = await _validateOwnership(data.faceBase64, resolveZelfIdPasswordForOwnership(data), authToken, {
-            ...data,
-            verifiedOwnerOnly: true,
-        });
+        const ownership =
+            proved ||
+            (await _validateOwnership(data.faceBase64, resolveZelfIdPasswordForOwnership(data), authToken, {
+                ...data,
+                verifiedOwnerOnly: true,
+            }));
 
         let capacityDecision = null;
         if (type === "password" || type === "zotp") {
@@ -803,7 +818,7 @@ const _storePasswordRecord = async (itemData, authToken, sharedContext, identifi
  * @returns {Promise<Object>}
  */
 const storePasswordsBulk = async (data, authToken) => {
-    verifiedOwnerParts(authToken);
+    const proved = await ensureStoreOwner(data, authToken);
 
     const { faceBase64, removePGP, passwords } = data;
 
@@ -812,10 +827,12 @@ const storePasswordsBulk = async (data, authToken) => {
 
     const decryptedParams = await decryptKeyCredentials({ faceBase64, removePGP, ...data }, authToken);
 
-    const ownership = await _validateOwnership(faceBase64, resolveZelfIdPasswordForOwnership(data), authToken, {
-        ...data,
-        verifiedOwnerOnly: true,
-    });
+    const ownership =
+        proved ||
+        (await _validateOwnership(faceBase64, resolveZelfIdPasswordForOwnership(data), authToken, {
+            ...data,
+            verifiedOwnerOnly: true,
+        }));
     const capacity = await openPasswordCapacity(authToken, ownership?.publicData, {
         allowPlanOverflow: allowPasswordOverflow("password", data),
     });
@@ -1581,6 +1598,47 @@ const _validateOwnership = async (faceBase64, zelfIdPassword, authToken, extraPa
         }
 
         remapZelfKeyCaughtError(error);
+    }
+};
+
+/**
+ * A store stands on the face in this request (and the master password when the wallet has one).
+ * A new or expired session has no stamp. The face check for the session's claimed Zelf ID
+ * stamps that wallet, then the save continues. No face stays ERR_SESSION_NOT_VERIFIED.
+ * A device identifier, or a name only in the body, is never the owner (#266).
+ * Nothing here reads a cached password or an earlier stamp.
+ * @returns {Promise<Object|null>} ownership already proved in this call, or null when the session was already verified
+ */
+const ensureStoreOwner = async (data, authToken) => {
+    if (hasVerifiedStoreOwner(authToken)) {
+        verifiedOwnerParts(authToken);
+        return null;
+    }
+
+    if (!requestHasFace(data)) throwSessionNotVerified();
+
+    const claim = firstNamed(authToken, ["claimedTagName"]);
+    if (!claim) throwZelfIdentityRequired();
+
+    const previousTagName = authToken.tagName;
+    const previousVerified = authToken.verifiedTagName;
+
+    try {
+        const ownership = await _validateOwnership(data.faceBase64, resolveZelfIdPasswordForOwnership(data), authToken, {
+            ...data,
+            verifiedOwnerOnly: false,
+        });
+
+        const SessionModule = require("../../Session/modules/session.module");
+        await SessionModule.stampVerifiedFromRecord(authToken, ownership, claim, authToken?.domain || "zelf");
+
+        if (!authToken.verifiedTagName) throwSessionNotVerified();
+
+        return ownership;
+    } catch (error) {
+        authToken.tagName = previousTagName;
+        authToken.verifiedTagName = previousVerified;
+        throw error;
     }
 };
 
