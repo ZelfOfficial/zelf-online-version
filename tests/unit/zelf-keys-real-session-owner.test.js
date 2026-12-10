@@ -19,6 +19,16 @@ jest.mock("../../Repositories/Tags/modules/tags-parts.module", () => ({
     urlToBase64: jest.fn(),
 }));
 
+jest.mock("../../Repositories/ZelfProof/modules/zelf-proof.module", () => ({
+    encrypt: jest.fn(async () => ({ zelfProof: "stored-proof" })),
+    decrypt: jest.fn(),
+    ZELFPROOF_CLIENT_ERROR_STATUS: {},
+}));
+
+jest.mock("../../Repositories/Tags/modules/qr-zelfproof-extractor.module", () => ({
+    generateQRFromZelfProof: jest.fn(async () => "qr"),
+}));
+
 jest.mock("../../Core/ipfs", () => ({
     deleteFiles: jest.fn(async () => ({ success: true })),
     filter: jest.fn(async () => []),
@@ -89,29 +99,101 @@ describe("Zelf Keys owner comes from the session, never from the identifier", ()
         expect(IPFS.pinFile).not.toHaveBeenCalled();
     });
 
-    test("a save with only a client-claimed name fails and pins nothing", async () => {
+    test("a claimed name is not an owner until the face in this request matches", async () => {
         const user = await sessionUser({ tagName: "johansecurity.zelf" });
+        TagsModule.decryptTag.mockRejectedValue(new Error("409:ERR_VERIFICATION_FAILED"));
 
         await expect(
             ZelfKeyModule.storeData(
                 {
                     type: "zotp",
-                    faceBase64: "face",
+                    faceBase64: "fresh-face",
                     issuer: "Vercel",
                     username: "a@a.com",
-                    tagName: "johansecurity.zelf",
-                    owner: "johansecurity.zelf",
-                    keyOwner: "johansecurity.zelf",
+                    setupKey: "JBSWY3DPEHPK3PXP",
+                    tagName: "someone-else.zelf",
+                    owner: "someone-else.zelf",
+                    keyOwner: "someone-else.zelf",
                 },
                 user,
             ),
-        ).rejects.toMatchObject({
-            status: 401,
-            clientCode: "ERR_ZELF_IDENTITY_REQUIRED",
-        });
+        ).rejects.toBeDefined();
+
+        expect(TagsModule.decryptTag).toHaveBeenCalledWith(
+            expect.objectContaining({ tagName: "johansecurity", faceBase64: "fresh-face" }),
+            expect.anything(),
+        );
+        expect(TagsModule.decryptTag.mock.calls[0][0].tagName).not.toBe("someone-else");
+        expect(IPFS.pinFile).not.toHaveBeenCalled();
+        expect(user.verifiedTagName).toBeUndefined();
+    });
+
+    test("a save with no face on a new session is ERR_SESSION_NOT_VERIFIED", async () => {
+        const user = await sessionUser({ tagName: "johansecurity.zelf" });
+
+        await expect(
+            ZelfKeyModule.storeData(
+                {
+                    type: "password",
+                    website: "https://new.example",
+                    username: "new@example.com",
+                    password: "secret",
+                    faceBase64: "",
+                },
+                user,
+            ),
+        ).rejects.toMatchObject({ status: 403, clientCode: "ERR_SESSION_NOT_VERIFIED" });
 
         expect(TagsModule.decryptTag).not.toHaveBeenCalled();
         expect(IPFS.pinFile).not.toHaveBeenCalled();
+    });
+
+    test("a new or expired session plus a matching face verifies that wallet and stores", async () => {
+        const ZelfProofModule = require("../../Repositories/ZelfProof/modules/zelf-proof.module");
+        const TagsPartsModule = require("../../Repositories/Tags/modules/tags-parts.module");
+        TagsPartsModule.decryptPasswordParams.mockResolvedValue({ password: "secret" });
+        TagsModule.decryptTag.mockResolvedValue({
+            publicData: { zelfName: "alice.zelf", plan: "free", type: "mainnet" },
+        });
+        IPFS.filter.mockResolvedValue([]);
+        IPFS.pinFile.mockResolvedValue({ id: "qr-pin" });
+
+        const created = await SessionModule.insert({
+            clientIP: "203.0.113.40",
+            identifier: "device-fresh-face",
+            domain: "zelf",
+            tagName: "alice.zelf",
+        });
+        const payload = jwt.verify(created.token, config.JWT_SECRET);
+        const Session = require("../../Repositories/Session/models/session.model");
+        await Session.updateOne({ _id: payload.session }, { $set: { verifiedTagName: "alice.zelf", verifiedUntil: new Date(Date.now() - 1000) } });
+
+        const user = await SessionModule.hydrateSessionOwner(payload);
+        expect(user.tagName).toBeUndefined();
+        expect(user.claimedTagName).toBe("alice.zelf");
+
+        const stored = await ZelfKeyModule.storeData(
+            {
+                type: "password",
+                website: "https://new.example",
+                username: "new@example.com",
+                password: "secret",
+                faceBase64: "fresh-face",
+                masterPassword: "typed-now",
+            },
+            user,
+        );
+
+        expect(stored.type).toBe("password");
+        expect(TagsModule.decryptTag).toHaveBeenCalledWith(
+            expect.objectContaining({ tagName: "alice", faceBase64: "fresh-face", password: "typed-now" }),
+            expect.anything(),
+        );
+        expect(ZelfProofModule.encrypt).toHaveBeenCalled();
+        expect(user.verifiedTagName).toBe("alice.zelf");
+        const session = await Session.findById(payload.session).lean();
+        expect(session.verifiedTagName).toBe("alice.zelf");
+        expect(new Date(session.verifiedUntil).getTime()).toBeGreaterThan(Date.now());
     });
 
     test("a verified session is the owner even when the client claims another name", async () => {
