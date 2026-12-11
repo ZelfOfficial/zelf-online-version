@@ -27,6 +27,9 @@ const BULK_PASSWORDS_MAX = 100;
 /** Maximum zOTP records opened with one face capture ("Show codes" in the apps). */
 const BULK_ZOTP_RETRIEVE_MAX = 50;
 
+/** Maximum passwords opened with one face capture (password export). */
+const BULK_PASSWORD_RETRIEVE_MAX = 50;
+
 const protectionField = stringEnum(PROTECTION_MODES).optional();
 
 const respondMissingMasterPassword = (ctx) => {
@@ -211,6 +214,26 @@ const schemas = {
 			)
 			.min(1)
 			.max(BULK_ZOTP_RETRIEVE_MAX)
+			.required(),
+	},
+	retrievePasswords: {
+		faceBase64: string().required(),
+		password: optionalKeyPassword(),
+		masterPassword: optionalKeyPassword(),
+		// Passwords always travel encrypted to this key, as on /retrieve.
+		clientPublicKey: string().required(),
+		removePGP: boolean().optional(),
+		items: array()
+			.items(
+				object({
+					zelfProof: string().required(),
+					v: string().optional().allow(""),
+					// Row id from the list: lets the server apply the plan lock, as /retrieve does with `id`.
+					id: string().optional().allow(""),
+				})
+			)
+			.min(1)
+			.max(BULK_PASSWORD_RETRIEVE_MAX)
 			.required(),
 	},
 	preview: {
@@ -461,6 +484,24 @@ const retrieveValidation = async (ctx, next) => {
  */
 const retrieveZOTPsValidation = async (ctx, next) => {
 	const valid = validate(schemas.retrieveZOTPs, ctx.request.body);
+
+	if (valid.error) {
+		ctx.status = 409;
+		ctx.body = { validationError: valid.error.message };
+		return;
+	}
+
+	applyRetrieveKeyPasswordNormalization(ctx.request.body, valid.value);
+
+	await next();
+};
+
+/**
+ * Bulk password retrieve validation (export): one face for several passwords, each one encrypted
+ * to the client's key. Protection is read from each stored proof in the module.
+ */
+const retrievePasswordsValidation = async (ctx, next) => {
+	const valid = validate(schemas.retrievePasswords, ctx.request.body);
 
 	if (valid.error) {
 		ctx.status = 409;
@@ -753,6 +794,7 @@ module.exports = {
 	PROTECTION_FACE_PASSWORD,
 	BULK_PASSWORDS_MAX,
 	BULK_ZOTP_RETRIEVE_MAX,
+	BULK_PASSWORD_RETRIEVE_MAX,
 	ensureStoreMasterPasswordForProtection,
 	ensureRetrieveKeyPasswordForProtection,
 	blankKeyPasswordToEmpty,
@@ -766,6 +808,7 @@ module.exports = {
 	CARD_HOLDER_NAME_PATTERN,
 	retrieveValidation,
 	retrieveZOTPsValidation,
+	retrievePasswordsValidation,
 	previewValidation,
 	proofValidation,
 	listValidation,
