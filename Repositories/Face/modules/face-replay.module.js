@@ -5,13 +5,14 @@ const FaceReplayDigest = require("../models/face-replay-digest.model");
 const retentionMs = () => (config.faceSecurity?.replay?.retentionDays || 7) * 24 * 60 * 60 * 1000;
 
 /**
- * A password import is sent in several bulk batches, and the server needs the face image to
- * encrypt every row, so the apps send the same capture with each batch (zelf-extension#209).
+ * A password import is sent in several bulk batches, and a 2FA import in one store-zotp per
+ * account. The server needs the face image to encrypt every row, so the clients send the same
+ * capture with each request of that import (zelf-extension#209, #169).
  * Only for these actions, a capture already used is accepted again when the request carries the
  * same `importId` it was first used with, within the import window. Any other action, another
  * import or a later request is still a replay.
  */
-const IMPORT_BATCH_ACTIONS = new Set(["store-passwords-bulk"]);
+const IMPORT_BATCH_ACTIONS = new Set(["store-passwords-bulk", "store-zotp"]);
 const IMPORT_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 const importWindowMs = () => (config.faceSecurity?.replay?.importWindowMinutes || 15) * 60 * 1000;
