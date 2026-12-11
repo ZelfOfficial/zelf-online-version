@@ -264,6 +264,7 @@ const runFaceSecurityPre = async (ctx, action) => {
             faceBase64: body.faceBase64,
             identifier,
             action,
+            importId: body.importId,
         });
     }
 
@@ -301,6 +302,7 @@ const runFaceSecurityPost = async (ctx) => {
                     faceBase64: ctx.request.body.faceBase64,
                     identifier: meta.identifier,
                     action: meta.action,
+                    importId: ctx.request.body.importId,
                 });
             }
         }

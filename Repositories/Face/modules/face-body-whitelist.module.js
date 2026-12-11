@@ -89,9 +89,10 @@ const ALLOWED_BY_ACTION = {
         "insideFolder",
         "notes",
         "protection",
-        "defaultProtection"
+        "defaultProtection",
+        "allowPlanOverflow"
     ),
-    "store-passwords-bulk": withCommon("passwords", "protection"),
+    "store-passwords-bulk": withCommon("passwords", "protection", "allowPlanOverflow", "importId"),
     "store-zotp": withCommon("username", "setupKey", "issuer", "folder", "insideFolder", "protection"),
     "purchase-slot": withCommon("kind", "idempotencyKey"),
     "store-notes": withCommon("title", "keyValuePairs", "folder", "insideFolder", "protection"),
