@@ -26,6 +26,7 @@ const { validate } = require("../../../Core/JoiUtils");
 const {
     BULK_PASSWORDS_MAX,
     BULK_ZOTP_RETRIEVE_MAX,
+    BULK_PASSWORD_RETRIEVE_MAX,
     PROTECTION_FACE,
     PROTECTION_FACE_PASSWORD,
     passwordCredentialSchema,
@@ -1135,6 +1136,106 @@ const retrieveZOTPsBulk = async (data, authToken) => {
     };
 };
 
+/** Passwords opened in parallel by retrievePasswordsBulk; each one decrypts against the ZelfProof service. */
+const BULK_PASSWORD_RETRIEVE_CONCURRENCY = 3;
+
+/**
+ * Plan locks of the rows a bulk request names by id, read with one list call.
+ * @returns {Promise<Map<string, Object>>} row id or cid -> planLock, only for locked rows
+ */
+const lockedPasswordRows = async (items, authToken) => {
+    const locked = new Map();
+    if (!items.some((item) => item.id)) return locked;
+
+    const listed = await listData({ category: "password", annotatePlanLocks: true }, authToken);
+    for (const row of listed.data || []) {
+        if (!row?.planLocked) continue;
+        const planLock = row.planLock || { kind: "password", count: listed.totalCount || 0, limit: null, plan: "free", tokenCost: 0, extraSlots: 0 };
+        if (row.id) locked.set(row.id, planLock);
+        if (row.cid) locked.set(row.cid, planLock);
+    }
+    return locked;
+};
+
+/**
+ * Open several passwords with one face capture (password export in the extension).
+ * The face replay guard accepts a capture once per action, so the export can't reuse it across
+ * per-record /retrieve calls. Each record goes through retrieveData with the client's public key,
+ * so every password still travels encrypted to that key, and its stored protection decides if the
+ * password is used. Records that aren't passwords are refused, so notes, cards and zOTP can't be
+ * opened through this route. Rows sent with their `id` get the same plan lock check as /retrieve.
+ * When none opens, the first record's error is thrown so the face lockout counts the attempt.
+ * @param {Object} data
+ * @param {string} data.faceBase64
+ * @param {string} [data.password] - Zelf ID credential, only for face_password records
+ * @param {string} [data.masterPassword]
+ * @param {string} data.clientPublicKey - Client ephemeral public key for transport encryption
+ * @param {Array<{zelfProof: string, v?: string, id?: string}>} data.items
+ * @param {Object} authToken
+ * @returns {Promise<Object>}
+ */
+const retrievePasswordsBulk = async (data, authToken) => {
+    const { faceBase64, password, masterPassword, removePGP, clientPublicKey, items } = data;
+
+    if (!clientPublicKey) throw new Error("409:missing_client_public_key");
+
+    const locked = await lockedPasswordRows(items, authToken);
+    const results = new Array(items.length);
+    let next = 0;
+
+    const openItem = async (index) => {
+        const item = items[index];
+        try {
+            if (item.id && locked.has(item.id)) throw PlanLimits.itemLockedError(locked.get(item.id));
+
+            const zelfKey = await retrieveData(
+                {
+                    zelfProof: item.zelfProof,
+                    v: item.v,
+                    faceBase64,
+                    password,
+                    masterPassword,
+                    removePGP,
+                    clientPublicKey,
+                    type: "password",
+                },
+                authToken
+            );
+            if (zelfKey?.publicData?.type !== "password") throw new Error("409:not_a_password");
+            if (!zelfKey.pgp?.encryptedMessage) throw new Error("409:failed_to_encrypt_metadata_for_transport");
+            results[index] = { ok: true, value: { index, ...zelfKey } };
+        } catch (error) {
+            results[index] = { ok: false, error };
+        }
+    };
+
+    const worker = async () => {
+        while (next < items.length) {
+            await openItem(next++);
+        }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(BULK_PASSWORD_RETRIEVE_CONCURRENCY, items.length) }, worker));
+
+    const success = [];
+    const failed = [];
+    results.forEach((result, index) => {
+        if (result.ok) success.push(result.value);
+        else failed.push({ index, ...formatStoreError(result.error) });
+    });
+
+    if (!success.length) throw results[0].error;
+
+    return {
+        success,
+        failed,
+        total: items.length,
+        successCount: success.length,
+        failedCount: failed.length,
+        maxBatchSize: BULK_PASSWORD_RETRIEVE_MAX,
+    };
+};
+
 /**
  * Preview stored data without full decryption
  * @param {Object} data
@@ -2098,6 +2199,7 @@ module.exports = {
     storePasswordsBulk,
     retrieveData,
     retrieveZOTPsBulk,
+    retrievePasswordsBulk,
     previewData,
     createNFTReadyData,
     listData,

@@ -158,6 +158,26 @@ const retrieveZOTPs = async (ctx) => {
 };
 
 /**
+ * Open several passwords with one face capture (password export)
+ * @param {Object} ctx - Koa context
+ */
+const retrievePasswords = async (ctx) => {
+	try {
+		await runMonthlyAccess(ctx, "retrieve", () => Module.retrievePasswordsBulk(ctx.request.body, ctx.state.user));
+	} catch (error) {
+		const _exception = errorHandler(error, ctx);
+
+		ctx.status = _exception.status;
+
+		ctx.body = {
+			message: _exception.message,
+			code: _exception.code,
+			...(error?.details && typeof error.details === "object" ? error.details : {}),
+		};
+	}
+};
+
+/**
  * Preview stored data without full decryption
  * @param {Object} ctx - Koa context
  */
@@ -376,6 +396,7 @@ module.exports = {
 	storeCreditCard,
 	retrieveData,
 	retrieveZOTPs,
+	retrievePasswords,
 	previewData,
 	getProof,
 	listData,
