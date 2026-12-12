@@ -26,9 +26,7 @@ const BlogSchema = new Schema({
 // Compound index for slug and locale mapping (since multiple locales might share same slug base or translations)
 BlogSchema.index({ slug: 1, locale: 1 }, { unique: true });
 
-BlogSchema.pre("save", async (next) => {
-    next();
-});
+BlogSchema.pre("save", async function () {});
 
 BlogSchema.post("save", async (next) => {});
 

@@ -677,7 +677,7 @@ const _takeFirstTransactionClaim = async (tagName) => {
                 $or: [{ payoutTx: "" }, { payoutTx: null }, { payoutTx: { $exists: false } }],
             },
             { $set: { status: "pending" } },
-            { new: true }
+            { returnDocument: "after" }
         );
 
         if (!updated) return { ok: false };

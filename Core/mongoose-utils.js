@@ -1,5 +1,5 @@
 // const mongoose_delete = require("mongoose-delete");
-const timestamps = require("mongoose-timestamp");
+const timestamps = require("./mongoose-timestamp");
 // const mongoosePaginate = require("mongoose-paginate");  // deprecated
 const mongooseStringQuery = require("mongoose-string-query");
 const humanizeErrors = require("mongoose-error-humanizer");

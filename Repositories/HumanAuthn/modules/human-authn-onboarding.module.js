@@ -65,7 +65,7 @@ const recordStep = async (authUser, step, payload = {}) => {
 			$set: update,
 			$setOnInsert: { domainName },
 		},
-		{ upsert: true, new: true }
+		{ upsert: true, returnDocument: "after" }
 	).lean();
 };
 

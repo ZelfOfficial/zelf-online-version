@@ -10,13 +10,9 @@ const cryptoSchema = new Schema({
 	crypto: {},
 });
 
-cryptoSchema.pre("save", async function (next) {
-	next();
-});
+cryptoSchema.pre("save", async function () {});
 
-cryptoSchema.post("save", async function (doc, next) {
-	next();
-});
+cryptoSchema.post("save", async function () {});
 
 cryptoSchema.methods.updateCrypto = async function (newData) {
 	Object.assign(this.crypto, newData);

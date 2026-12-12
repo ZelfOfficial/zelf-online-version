@@ -39,13 +39,9 @@ const purchaseSchema = new Schema(
 	}
 );
 
-purchaseSchema.pre("save", async function (next) {
-	next();
-});
+purchaseSchema.pre("save", async function () {});
 
-purchaseSchema.post("save", async function (doc, next) {
-	next();
-});
+purchaseSchema.post("save", async function () {});
 
 purchaseSchema.index({ purchaseCreatedAt: 1 }, { expireAfterSeconds: 7200 });
 

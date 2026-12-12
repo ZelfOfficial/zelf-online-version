@@ -99,9 +99,8 @@ domainSchema.index({ owner: 1 });
 domainSchema.index({ createdAt: -1 });
 
 // Pre-save middleware
-domainSchema.pre('save', function(next) {
+domainSchema.pre("save", function () {
 	this.updatedAt = new Date();
-	next();
 });
 
 // Static methods

@@ -64,7 +64,7 @@ const assertWithinRateLimit = async (ip) => {
             $inc: { count: 1 },
             $setOnInsert: { expiresAt },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
     ).lean();
 
     if (updated.count > maxPerMinute) {
@@ -147,7 +147,7 @@ const banIp = async (ip, reason = null) => {
                 requestCount: 0,
             },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: "after" }
     ).lean();
 
     return doc;
@@ -170,7 +170,7 @@ const unbanIp = async (ip) => {
                 bannedReason: null,
             },
         },
-        { new: true }
+        { returnDocument: "after" }
     ).lean();
 
     if (!doc) {

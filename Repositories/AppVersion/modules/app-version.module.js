@@ -27,7 +27,7 @@ const getPolicyDocument = async () => {
         return existing;
     }
     try {
-        return await MobileAppVersionPolicy.findOneAndUpdate({ key: POLICY_KEY }, { $setOnInsert: DEFAULT_DOC }, { upsert: true, new: true }).lean();
+        return await MobileAppVersionPolicy.findOneAndUpdate({ key: POLICY_KEY }, { $setOnInsert: DEFAULT_DOC }, { upsert: true, returnDocument: "after" }).lean();
     } catch (err) {
         if (err && err.code === 11000) {
             return MobileAppVersionPolicy.findOne({ key: POLICY_KEY }).lean();

@@ -122,7 +122,7 @@ const seedBlogs = async () => {
             console.log("Inserting into MongoDB...");
             for (const doc of finalDocs) {
                 // Ensure unique slug + locale per Mongo compound index
-                await Blog.findOneAndUpdate({ slug: doc.slug, locale: doc.locale }, doc, { upsert: true, new: true });
+                await Blog.findOneAndUpdate({ slug: doc.slug, locale: doc.locale }, doc, { upsert: true, returnDocument: "after" });
             }
 
             console.log(`✅ Seeded ${finalDocs.length} blog document(s) into MongoDB.`);
