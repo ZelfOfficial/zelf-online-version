@@ -67,22 +67,23 @@ const socialCampaignOTPSchema = new mongoose.Schema(
 );
 
 // Hash OTP before saving
-socialCampaignOTPSchema.pre("save", function (next) {
+socialCampaignOTPSchema.pre("save", function () {
 	const record = this;
 	// only hash the OTP if it has been modified (or is new)
-	if (!record.isModified("otp")) return next();
+	if (!record.isModified("otp")) return;
 
-	// generate a salt
-	bcrypt.genSalt(SALT_WORK_FACTOR, function (err, salt) {
-		if (err) return next(err);
+	return new Promise((resolve, reject) => {
+		bcrypt.genSalt(SALT_WORK_FACTOR, function (err, salt) {
+			if (err) return reject(err);
 
-		// hash the OTP using our new salt
-		bcrypt.hash(record.otp, salt, null, function (err, hash) {
-			if (err) return next(err);
+			// hash the OTP using our new salt
+			bcrypt.hash(record.otp, salt, null, function (hashErr, hash) {
+				if (hashErr) return reject(hashErr);
 
-			// override the cleartext OTP with the hashed one
-			record.otp = hash;
-			next();
+				// override the cleartext OTP with the hashed one
+				record.otp = hash;
+				resolve();
+			});
 		});
 	});
 });

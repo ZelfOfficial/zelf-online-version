@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 
 const mongooseStringQuery = require("mongoose-string-query");
 
-const timestamps = require("mongoose-timestamp");
+const timestamps = require("../../../Core/mongoose-timestamp");
 
 const bcrypt = require("bcrypt-nodejs");
 
@@ -88,33 +88,43 @@ const ClientSchema = new Schema({
 	},
 });
 
-ClientSchema.pre("save", async function (next) {
-	let user = this;
+ClientSchema.pre("save", async function () {
+	const user = this;
 	// only hash the password if it has been modified (or is new)
-	if (!user.isModified("apiKey")) return next();
+	if (!user.isModified("apiKey")) return;
 
-	if (user.isModified("apiKey")) {
-		// generate a salt
-		bcrypt.genSalt(SALT_WORK_FACTOR, apiKeyEncrypted);
-
-		function apiKeyEncrypted(err, salt) {
-			if (err) return next("Error encrypting the password => ", err);
-			// hash the apiKey using our new salt
-			bcrypt.hash(
-				user.apiKey,
-				salt,
-				function (error, progress) {},
-				function (err, hash) {
-					if (err) return next(err);
-
-					user.apiKey = hash;
-
-					next();
-				}
-			);
-		}
+	let salt;
+	try {
+		salt = await bcryptGenSalt(SALT_WORK_FACTOR);
+	} catch (err) {
+		throw new Error("Error encrypting the password => " + err);
 	}
+
+	user.apiKey = await bcryptHash(user.apiKey, salt);
 });
+
+function bcryptGenSalt(rounds) {
+	return new Promise((resolve, reject) => {
+		bcrypt.genSalt(rounds, (err, salt) => {
+			if (err) reject(err);
+			else resolve(salt);
+		});
+	});
+}
+
+function bcryptHash(value, salt) {
+	return new Promise((resolve, reject) => {
+		bcrypt.hash(
+			value,
+			salt,
+			function () {},
+			function (err, hash) {
+				if (err) reject(err);
+				else resolve(hash);
+			}
+		);
+	});
+}
 
 // Method to compare a provided API key with the stored hash
 const isValidApiKey = async function (apiKey) {

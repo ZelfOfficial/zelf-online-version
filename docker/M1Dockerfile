@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 node:10-alpine
+FROM --platform=linux/amd64 node:26-alpine
 
 WORKDIR /usr/src/app
 

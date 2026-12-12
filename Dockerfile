@@ -1,5 +1,5 @@
 # Backend Dockerfile for Zelf (zelf.node)
-FROM node:24-alpine
+FROM node:26-alpine
 
 # Install required packages for native dependencies
 RUN apk add --no-cache \

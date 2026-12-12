@@ -5,6 +5,9 @@ require("dotenv").config({ path: path.resolve(__dirname, "../.env"), override: f
 
 const mongoose = require("mongoose");
 const testConfig = require("./config/test.config");
+const { installMongooseRuntimeAdapter } = require("./mongoose-runtime");
+
+installMongooseRuntimeAdapter();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

@@ -153,7 +153,7 @@ const registerEmails = async (ctx) => {
         await VaultLegacy.findOneAndUpdate(
             { vaultId: vaultIdNorm },
             { $set: update },
-            { upsert: true, new: true }
+            { upsert: true, returnDocument: "after" }
         );
 
         console.log(`📋 Registered emails for vault ${vaultIdNorm} (MongoDB)`);

@@ -22,7 +22,7 @@ This is a Koa backend API with MongoDB, Mongoose, and JWT-protected routes.
 
 ## Tests
 
--   Use Node `24` and local MongoDB, following `tests/README.md`.
+-   Use Node `26` and local MongoDB, following `tests/README.md`.
 -   This repo follows a strict no-mocking policy for backend tests.
 -   Integration tests expect a live server, usually bootstrap auth with `POST /api/sessions`, then call protected APIs with `Authorization: Bearer <token>` and `Origin: https://test.example.com`.
 -   Test commands live in `package.json`, including `test:unit`, `test:integration`, `test:e2e`, and focused scripts such as `test:lease` and `test:search-tag`.

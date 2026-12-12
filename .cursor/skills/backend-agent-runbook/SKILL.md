@@ -40,7 +40,7 @@ For a test file that expects another port, export that same `PORT` before starti
 
 ## Test requirements
 
-- Use Node `24` and local MongoDB, following `tests/README.md`.
+- Use Node `26` and local MongoDB, following `tests/README.md`.
 - The backend follows a strict no-mocking policy.
 - Integration tests hit a live server, usually create a session via `/api/sessions`, then call protected routes with `Authorization: Bearer <token>` and `Origin: https://test.example.com`.
 - The dedicated test database is `zelf_testing`.

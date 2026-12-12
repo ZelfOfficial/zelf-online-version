@@ -186,13 +186,13 @@ Coverage reports are generated in the `coverage/` directory:
 
 ## Running Tests
 
-Make sure you have Node.js 24 installed and MongoDB running locally before running tests:
+Make sure you have Node.js 26 installed and MongoDB running locally before running tests:
 
 ```bash
-# Set up NVM and Node 24
+# Set up NVM and Node 26
 export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-nvm use 24
+nvm use 26
 
 # Run tests
 npm test

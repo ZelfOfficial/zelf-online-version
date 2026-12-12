@@ -287,7 +287,7 @@ const idAseet_ = async (asset) => {
 		await Model.findOneAndUpdate(
 			{},
 			{ $set: { crypto: formatCryptoData(cryptoResponse.data) } },
-			{ new: true, upsert: true }
+			{ returnDocument: "after", upsert: true }
 		);
 
 		return {

@@ -1,6 +1,9 @@
 // Global test setup
 const mongoose = require("mongoose");
 const testConfig = require("./config/test.config");
+const { installMongooseRuntimeAdapter } = require("./mongoose-runtime");
+
+installMongooseRuntimeAdapter();
 
 // Set test environment variables from config
 Object.assign(process.env, testConfig.env);
