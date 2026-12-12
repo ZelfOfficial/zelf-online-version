@@ -5,7 +5,7 @@ const faceReplayDigestSchema = new mongoose.Schema(
         digest: { type: String, required: true, trim: true, maxlength: 128 },
         identifier: { type: String, required: true, trim: true, maxlength: 512 },
         action: { type: String, required: true, trim: true, maxlength: 64 },
-        /** Batch imports (store-passwords-bulk): the import the capture was first used for. */
+        /** Imports (store-passwords-bulk, store-zotp): the import the capture was first used for. */
         importId: { type: String, trim: true, maxlength: 64 },
         expiresAt: { type: Date, required: true, expires: 0 },
     },

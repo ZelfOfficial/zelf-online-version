@@ -137,6 +137,9 @@ const schemas = {
 		algorithm: string().optional(),
 		digits: stringOrNumber().optional(),
 		period: stringOrNumber().optional(),
+		// One id for every account of the same import; the face gate accepts the same capture again
+		// for that import only, as in bulkPasswords.
+		importId: string().optional().pattern(/^[A-Za-z0-9_-]{8,64}$/),
 		folder: string().optional().allow(""),
 		insideFolder: boolean().optional().allow(false),
 		faceBase64: string().required(),
