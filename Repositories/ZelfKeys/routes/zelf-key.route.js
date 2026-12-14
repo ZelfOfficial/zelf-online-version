@@ -34,6 +34,8 @@ module.exports = (server) => {
     server.post(`${PATH}/retrieve`, Middleware.retrieveValidation, FaceMiddleware.gate("retrieve"), Controller.retrieveData);
     // Same face action as /retrieve: one capture opens one request, and failures share the lockout.
     server.post(`${PATH}/retrieve/zotps`, Middleware.retrieveZOTPsValidation, FaceMiddleware.gate("retrieve"), Controller.retrieveZOTPs);
+    // Same face action as /retrieve, for the password export: every password comes back encrypted to clientPublicKey.
+    server.post(`${PATH}/retrieve/passwords`, Middleware.retrievePasswordsValidation, FaceMiddleware.gate("retrieve"), Controller.retrievePasswords);
     server.post(`${PATH}/preview`, Middleware.previewValidation, FaceMiddleware.gate("preview"), Controller.previewData);
     server.post(`${PATH}/change-master-password`, Middleware.changeMasterPasswordValidation, FaceMiddleware.gate("change-master-password"), Controller.changeMasterPassword);
 
