@@ -29,6 +29,7 @@ const NON_EVM_CHAINS = [
     { chain: "stellar", aliases: ["xlm"], fields: ["xlmAddress", "stellarAddress"] },
     { chain: "ton", aliases: [], fields: ["tonAddress"] },
     { chain: "aptos", aliases: ["apt"], fields: ["aptosAddress"] },
+    { chain: "tron", aliases: ["trx"], fields: ["tronAddress"] },
     { chain: "polkadot", aliases: ["dot"], fields: ["dotAddress", "polkadotAddress"] },
     { chain: "kusama", aliases: ["ksm"], fields: ["ksmAddress", "kusamaAddress"] },
     { chain: "arweave", aliases: ["ar"], fields: ["arweaveAddress"] },
@@ -120,6 +121,7 @@ const SYNC_NETWORK_TO_CHAIN = {
     polkadot: "polkadot",
     ton: "ton",
     aptos: "aptos",
+    tron: "tron",
 };
 
 /**

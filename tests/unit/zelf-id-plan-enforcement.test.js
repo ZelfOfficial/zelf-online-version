@@ -269,13 +269,15 @@ describe("non-EVM chain activation", () => {
 
     test("chains published by address sync count as already activated on Free", async () => {
         const publicData = { tagName: "alice.zelf", domain: "zelf", type: "mainnet", plan: "free", origin: "offline" };
-        const recorded = await Chains.recordSyncedNonEvmChains({ publicData, networks: ["sui", "stellar", "ton"] });
-        expect(recorded.recorded.sort()).toEqual(["stellar", "sui", "ton"]);
+        const recorded = await Chains.recordSyncedNonEvmChains({ publicData, networks: ["sui", "stellar", "ton", "tron"] });
+        expect(recorded.recorded.sort()).toEqual(["stellar", "sui", "ton", "tron"]);
 
         const sui = await Chains.activateChain(alice, "sui", chainOptions());
         expect(sui).toMatchObject({ chain: "sui", activated: true, alreadyActive: true, plan: "free" });
         const ton = await Chains.activateChain(alice, "ton", chainOptions());
         expect(ton.alreadyActive).toBe(true);
+        const tron = await Chains.activateChain(alice, "trx", chainOptions());
+        expect(tron).toMatchObject({ chain: "tron", alreadyActive: true });
 
         await expect(Chains.activateChain(alice, "aptos", chainOptions())).rejects.toMatchObject({
             clientCode: "ERR_PLAN_LIMIT_REACHED",

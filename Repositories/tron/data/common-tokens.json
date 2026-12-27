@@ -7,6 +7,13 @@
 		"image": "https://s2.coinmarketcap.com/static/img/coins/64x64/825.png"
 	},
 	{
+		"name": "Decentralized USD",
+		"symbol": "USDD",
+		"contractAddress": "TXDk8mbtRbXeYuMNS83CfKPaYYT8XWv9Hz",
+		"decimals": 18,
+		"image": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/tron/assets/TXDk8mbtRbXeYuMNS83CfKPaYYT8XWv9Hz/logo.png"
+	},
+	{
 		"name": "USD Coin",
 		"symbol": "USDC",
 		"contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8",
@@ -39,7 +46,7 @@
 		"symbol": "SUN",
 		"contractAddress": "TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S",
 		"decimals": 18,
-		"image": "https://s2.coinmarketcap.com/static/img/coins/64x64/5664.png"
+		"image": "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/tron/assets/TSSMHYeV2uE9qYH95DqyoCuNCzEL1NvU3S/logo.png"
 	},
 	{
 		"name": "JUST",
@@ -51,7 +58,7 @@
 	{
 		"name": "APENFT",
 		"symbol": "NFT",
-		"contractAddress": "TFczxzPhnThNSqr5by4W8TVTDhcrSaCaL3",
+		"contractAddress": "TFczxzPhnThNSqr5by8tvxsdCFRRz6cPNq",
 		"decimals": 6,
 		"image": "https://s2.coinmarketcap.com/static/img/coins/64x64/9816.png"
 	},

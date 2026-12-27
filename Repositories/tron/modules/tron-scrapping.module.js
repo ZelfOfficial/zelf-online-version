@@ -1,493 +1,430 @@
-const axios = require("axios");
 const moment = require("moment");
-const https = require("https");
-const StandardizedChainFormatter = require("../../class/standardized-chain-formatter");
-const { getTRXPrice } = require("../utils/trx-price");
-const { getTokenPrice } = require("../utils/token-pricing");
+const { atomicToDecimalString, calculateFiatBalance } = require("../../Aptos/modules/aptos-format.util");
+const COMMON_TOKENS = require("../data/common-tokens.json");
+const { normalizeTransactionHash, normalizeTronAddress, tronError, tronGet, tronPost } = require("./tron-client");
+const { hexToTronAddress, toTronAddress } = require("./tron-address.util");
+const { getTronPrices } = require("./tron-price.util");
 
-// Initialize Tron formatter
-const tronFormatter = new StandardizedChainFormatter("Tron", "TRX", "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png");
-
-// Create axios instance with timeout and better error handling
-const agent = new https.Agent({
-	rejectUnauthorized: true,
-});
-
-const instance = axios.create({
-	timeout: 10000,
-	httpsAgent: agent,
-});
-
-// Generate random user agent
-const generateRandomUserAgent = () => {
-	const userAgents = [
-		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-		"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-	];
-	return userAgents[Math.floor(Math.random() * userAgents.length)];
-};
-
-// Tron API endpoints
-const TRON_GRID_API = "https://api.trongrid.io";
-const TRONSCAN_API = "https://apilist.tronscanapi.com/api";
+const TRX_LOGO = "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png";
+const TRX_DECIMALS = 6;
+const DEFAULT_PAGE_SIZE = 10;
+/** Largest page TronGrid returns. */
+const PROVIDER_MAX_ROWS = 200;
+/** `transfer(address,uint256)` */
+const TRC20_TRANSFER_SELECTOR = "a9059cbb";
+/** keccak256("Transfer(address,address,uint256)") */
+const TRC20_TRANSFER_TOPIC = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+/**
+ * Right after a payment, bots send 1 or 2 sun from an address that looks like the real one, hoping
+ * the owner copies it from the history. Incoming TRX below 0.001 is left out of the list.
+ */
+const INCOMING_DUST_SUN = 1000n;
 
 /**
- * Get comprehensive address information for Tron
+ * Anyone can create a token named "USDT" and airdrop it with a phishing link in its name.
+ * Balances and history only include the contracts in this list.
  */
-const getAddress = async (query) => {
-	try {
-		const { address } = query;
+const TOKENS_BY_CONTRACT = new Map(COMMON_TOKENS.map((token) => [token.contractAddress, token]));
 
-		// Add overall timeout to prevent hanging
-		const timeoutPromise = new Promise((_, reject) => {
-			setTimeout(() => reject(new Error("Tron API timeout after 8 seconds")), 8000);
-		});
+const getPageOptions = (query = {}) => {
+    const page = Math.max(Number.parseInt(query.page, 10) || 0, 0);
+    const requestedShow = Number.parseInt(query.show, 10) || DEFAULT_PAGE_SIZE;
+    const show = Math.min(Math.max(requestedShow, 1), 100);
+    return { page, show, offset: page * show };
+};
 
-		const dataPromise = (async () => {
-			// Get TRX balance from Tron Grid API
-			let trxBalance = "0";
-			try {
-				const balanceResponse = await instance.post(
-					`${TRON_GRID_API}/v1/accounts/${address}`,
-					{},
-					{
-						headers: { "Content-Type": "application/json" },
-					}
-				);
+const toBigInt = (value) => (/^\d+$/.test(String(value ?? "")) ? BigInt(value) : 0n);
 
-				if (balanceResponse.data && balanceResponse.data.data && balanceResponse.data.data[0]) {
-					const account = balanceResponse.data.data[0];
-					trxBalance = account.balance ? (account.balance / Math.pow(10, 6)).toString() : "0";
-				}
-			} catch (error) {
-				// Try alternative method
-				try {
-					const accountResponse = await instance.get(`${TRONSCAN_API}/account?address=${address}`);
-					if (accountResponse.data && accountResponse.data.balance) {
-						trxBalance = (accountResponse.data.balance / Math.pow(10, 6)).toString();
-					}
-				} catch (altError) {}
-			}
+const trxFromSun = (sun) => atomicToDecimalString(toBigInt(sun).toString(), TRX_DECIMALS);
 
-			// Get TRX price
-			let trxPrice = "0";
-			try {
-				// Try multiple price sources for TRX
-				const priceData = await getTRXPrice();
-				trxPrice = priceData || "0";
-			} catch (error) {}
+const formatDate = (timestamp) => (timestamp ? moment.utc(timestamp).format("YYYY-MM-DD HH:mm:ss") : "");
 
-			// Calculate fiat balance
-			const fiatBalance = parseFloat(trxBalance) * parseFloat(trxPrice);
-
-			// Get tokens (with error handling)
-			let tokens = [];
-			let totalFiatBalance = 0;
-			try {
-				const tokensData = await getTokens({ address }, { show: "100" });
-				tokens = tokensData.tokens || [];
-				totalFiatBalance = tokensData.totalFiatBalance || 0;
-			} catch (error) {}
-
-			// Add native TRX token to the beginning of tokens array
-			const nativeTrxToken = {
-				tokenType: "TRX",
-				fiatBalance: fiatBalance,
-				symbol: "TRX",
-				name: "TRON",
-				price: trxPrice,
-				amount: parseFloat(trxBalance),
-				image: "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png",
-				address: address,
-				decimals: 6,
-			};
-
-			// Insert native token at the beginning
-			tokens.unshift(nativeTrxToken);
-
-			// Get transactions with controlled timeout
-			let transactions = [];
-			try {
-				const transactionTimeoutPromise = new Promise((_, reject) => {
-					setTimeout(() => reject(new Error("Transaction fetch timeout")), 6000);
-				});
-
-				const transactionDataPromise = getTransactionsList({
-					address,
-					page: "0",
-					show: "20",
-				});
-
-				const transactionsData = await Promise.race([transactionDataPromise, transactionTimeoutPromise]);
-				transactions = transactionsData.transactions || [];
-			} catch (error) {
-				transactions = [
-					{
-						hash: "0x" + "0".repeat(64),
-						method: "Error",
-						block: "N/A",
-						age: "N/A",
-						date: "N/A",
-						from: address,
-						traffic: "ERROR",
-						to: address,
-						fiatAmount: "0.00",
-						amount: "0",
-						asset: "TRX",
-						txnFee: "0",
-						note: `Transaction fetch failed: ${error.message}`,
-					},
-				];
-			}
-
-			// Calculate total portfolio value (TRX + all token holdings)
-			const totalPortfolioValue = fiatBalance + totalFiatBalance;
-
-			// Prepare raw data for standardization
-			const rawData = {
-				address,
-				balance: trxBalance,
-				fiatBalance: totalPortfolioValue, // Total portfolio value for main balance
-				nativeFiatBalance: fiatBalance, // TRX-only balance for account section
-				totalPortfolioValue: totalPortfolioValue,
-				price: trxPrice,
-				type: "system_account",
-				tokenHoldings: tokens,
-				transactions: transactions,
-			};
-
-			// Use standardized formatter to ensure consistent format
-			const formattedResponse = tronFormatter.formatAddressData(rawData, address, false);
-
-			// Validate the response
-			if (!tronFormatter.validateResponse(formattedResponse)) {
-				return tronFormatter.getEmptyResponse(address).data;
-			}
-
-			return formattedResponse;
-		})();
-
-		return await Promise.race([dataPromise, timeoutPromise]);
-	} catch (error) {
-		const errorResponse = tronFormatter.getErrorResponse(error.message);
-		return errorResponse.data;
-	}
+/** null when the account was never activated on the network. */
+const fetchAccount = async (address) => {
+    const body = await tronGet(`/v1/accounts/${address}`, { fallback: "tron_balance_unavailable" });
+    return body.data?.[0] || null;
 };
 
 /**
- * Get TRC20 tokens for a Tron address
+ * Atomic balance per contract.
+ * An address that only ever received tokens is not an activated account, so `/v1/accounts` answers
+ * with an empty list although the USDT is there. The token endpoint does report it.
  */
-const getTokens = async (params, query) => {
-	try {
-		const { address } = params;
+const fetchTokenBalances = async (address, account) => {
+    const rows = account
+        ? account.trc20 || []
+        : (
+              await tronGet(`/v1/accounts/${address}/trc20/balance`, {
+                  params: { limit: PROVIDER_MAX_ROWS },
+                  fallback: "tron_balance_unavailable",
+              })
+          ).data || [];
 
-		try {
-			const fallbackResponse = await instance.get(`${TRONSCAN_API}/account/tokens?address=${address}&start=0&limit=${query.show || "100"}`);
+    return new Map(rows.flatMap((row) => Object.entries(row)));
+};
 
-			if (fallbackResponse.data && fallbackResponse.data.data) {
-				const rawTokens = await Promise.all(
-					fallbackResponse.data.data
-						.filter((token) => token.tokenAbbr && token.tokenAbbr.toLowerCase() !== "trx") // Filter out TRX since we handle it separately
-						.map(async (token) => {
-							// Use our token pricing utility for accurate prices (especially stablecoins)
-							const correctedPrice = await getTokenPrice(token.tokenAbbr);
-							const amount = parseFloat(token.balance) / Math.pow(10, token.tokenDecimal || 6);
+const buildToken = ({ symbol, name, decimals, image, contractAddress }, atomicAmount, priceOf) => {
+    const amount = atomicToDecimalString(toBigInt(atomicAmount).toString(), decimals);
+    const price = priceOf(symbol);
+    const fiatBalance = calculateFiatBalance(amount, price);
 
-							return {
-								address: token.tokenId,
-								symbol: token.tokenAbbr,
-								name: token.tokenName,
-								decimals: token.tokenDecimal || 6,
-								amount: amount.toString(),
-								price: correctedPrice,
-								fiatBalance: amount * parseFloat(correctedPrice),
-								image: token.tokenLogo || "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png",
-								tokenType: "TRC20",
-								owner: address,
-								contractAddress: token.tokenId,
-								rawAmount: token.balance,
-							};
-						})
-				);
+    return {
+        _fiatBalance: String(fiatBalance),
+        address_token: contractAddress || "TRX",
+        amount,
+        decimals,
+        fiatBalance,
+        image,
+        name,
+        price,
+        symbol,
+        tokenStandard: contractAddress ? "TRC20" : "native",
+        tokenType: contractAddress ? "TRC20" : "TRX",
+    };
+};
 
-				const totalFiatBalance = rawTokens.reduce((sum, token) => sum + (token.fiatBalance || 0), 0);
-				const tokenHoldings = tronFormatter.formatTokenHoldings(rawTokens);
+const buildNativeToken = (sun, priceOf) => buildToken({ symbol: "TRX", name: "TRON", decimals: TRX_DECIMALS, image: TRX_LOGO }, sun, priceOf);
 
-				return {
-					balance: tokenHoldings.balance,
-					total: tokenHoldings.total,
-					totalFiatBalance: totalFiatBalance,
-					tokens: tokenHoldings.tokens,
-				};
-			}
-		} catch (fallbackError) {}
+/** TRX first, then the known tokens the address holds, highest value first. */
+const getAssets = async (address, priceOf) => {
+    const account = await fetchAccount(address);
+    const balances = await fetchTokenBalances(address, account);
 
-		return {
-			balance: "0",
-			total: 0,
-			tokens: [],
-		};
-	} catch (error) {
-		return {
-			balance: "0",
-			total: 0,
-			tokens: [],
-		};
-	}
+    const tokens = [];
+    for (const [contract, amount] of balances) {
+        const token = TOKENS_BY_CONTRACT.get(contract);
+        if (token && toBigInt(amount) > 0n) tokens.push(buildToken(token, amount, priceOf));
+    }
+    tokens.sort((a, b) => b.fiatBalance - a.fiatBalance);
+
+    return { activated: Boolean(account), tokens: [buildNativeToken(account?.balance || 0, priceOf), ...tokens] };
+};
+
+const getNativeBalance = async (addressInput) => {
+    const account = await fetchAccount(normalizeTronAddress(addressInput));
+    return trxFromSun(account?.balance || 0);
+};
+
+/** Recipient and amount of a `transfer(address,uint256)` call. null for any other call. */
+const decodeTrc20Transfer = (data) => {
+    const hex = String(data || "").toLowerCase().replace(/^0x/, "");
+    if (!hex.startsWith(TRC20_TRANSFER_SELECTOR) || hex.length < 136) return null;
+
+    // Some wallets leave the 41 prefix inside the padded address, so only its last 20 bytes count.
+    const to = hexToTronAddress(hex.slice(32, 72));
+    if (!to || !/^[0-9a-f]{64}$/.test(hex.slice(72, 136))) return null;
+    return { to, value: BigInt(`0x${hex.slice(72, 136)}`).toString() };
+};
+
+/** What one raw transaction moved, whoever is looking at it. */
+const readContract = (transaction) => {
+    const contract = transaction?.raw_data?.contract?.[0] || {};
+    const value = contract.parameter?.value || {};
+    const from = toTronAddress(value.owner_address);
+    const base = { from, asset: "TRX", assetType: "TRX", decimals: TRX_DECIMALS };
+
+    if (contract.type === "TransferContract") {
+        return { ...base, kind: "native", method: "transfer", to: toTronAddress(value.to_address), atomic: String(value.amount || 0) };
+    }
+
+    if (contract.type === "TriggerSmartContract") {
+        const contractAddress = toTronAddress(value.contract_address);
+        const token = TOKENS_BY_CONTRACT.get(contractAddress);
+        const transfer = token ? decodeTrc20Transfer(value.data) : null;
+        if (transfer) {
+            return {
+                from,
+                kind: "token",
+                method: "transfer",
+                to: transfer.to,
+                atomic: transfer.value,
+                asset: token.symbol,
+                assetType: contractAddress,
+                decimals: token.decimals,
+            };
+        }
+        return { ...base, kind: "call", method: "contract_call", to: contractAddress, atomic: String(value.call_value || 0) };
+    }
+
+    return { ...base, kind: "other", method: String(contract.type || "unknown").replace(/Contract$/, ""), to: "", atomic: "0" };
+};
+
+const buildRow = ({ hash, block, timestamp, from, to, atomic, decimals, asset, assetType, method, status, feeSun, traffic }, priceOf) => {
+    const amount = atomicToDecimalString(atomic, decimals);
+    const price = priceOf(asset);
+    const fee = trxFromSun(feeSun || 0);
+
+    return {
+        _amount: amount,
+        age: timestamp ? moment(timestamp).fromNow() : "",
+        amount,
+        asset,
+        assetType,
+        block: block ? String(block) : "",
+        date: formatDate(timestamp),
+        fiatBalance: calculateFiatBalance(amount, price),
+        from,
+        gas: fee,
+        hash,
+        method,
+        price,
+        status,
+        timestamp,
+        to,
+        traffic,
+        txnFee: fee,
+    };
+};
+
+const contractStatus = (transaction) => {
+    const result = transaction?.ret?.[0]?.contractRet;
+    return result && result !== "SUCCESS" ? "failed" : "success";
 };
 
 /**
- * Get transaction list for a Tron address
+ * One history out of TronGrid's two lists: transactions the account signed or received in TRX, and
+ * TRC20 transfers. A token payment shows up in both, and only the first one has its fee.
  */
-const getTransactionsList = async (query) => {
-	try {
-		const { address, page = "0", show = "100" } = query;
+const mergeHistory = ({ transactions = [], trc20Transfers = [], address, priceOf }) => {
+    const signedByHash = new Map(transactions.map((transaction) => [transaction.txID, transaction]));
+    const rows = [];
+    const tokenHashes = new Set();
 
-		// Get TRX price for transaction formatting
-		let price = "0.33";
-		try {
-			const priceData = await getTRXPrice();
-			price = priceData || "0.33";
-		} catch (priceError) {}
+    for (const transfer of trc20Transfers) {
+        const contractAddress = transfer.token_info?.address;
+        const token = TOKENS_BY_CONTRACT.get(contractAddress);
+        // Zero-value transfers can be forged in anyone's name to plant an address in the history.
+        if (!token || transfer.type !== "Transfer" || toBigInt(transfer.value) === 0n) continue;
 
-		let response;
-		let source;
+        const signed = signedByHash.get(transfer.transaction_id);
+        tokenHashes.add(transfer.transaction_id);
+        rows.push(
+            buildRow(
+                {
+                    hash: transfer.transaction_id,
+                    block: signed?.blockNumber,
+                    timestamp: Number(transfer.block_timestamp) || 0,
+                    from: transfer.from,
+                    to: transfer.to,
+                    atomic: String(transfer.value),
+                    decimals: token.decimals,
+                    asset: token.symbol,
+                    assetType: contractAddress,
+                    method: "transfer",
+                    status: "success",
+                    feeSun: signed?.ret?.[0]?.fee,
+                    traffic: transfer.from === address ? "OUT" : "IN",
+                },
+                priceOf
+            )
+        );
+    }
 
-		try {
-			const tronScanResponse = await getTronScanTransactions(address, page, show, price);
-			if (tronScanResponse && tronScanResponse.transactions && tronScanResponse.transactions.length > 0) {
-				response = tronScanResponse;
-				source = "tronscan";
-			}
-		} catch (tronScanError) {
-			console.error("TronScan transactions failed:", tronScanError?.message || tronScanError);
-		}
+    for (const transaction of transactions) {
+        if (!transaction?.txID || tokenHashes.has(transaction.txID)) continue;
 
-		// Add source to response if response exists
-		if (response) {
-			response.source = source;
-			return response;
-		}
+        const movement = readContract(transaction);
+        const outgoing = movement.from === address;
+        const status = contractStatus(transaction);
+        if (!outgoing) {
+            // The account also appears in votes, delegations and calls made by others.
+            if (movement.kind !== "native" || movement.to !== address) continue;
+            if (toBigInt(movement.atomic) < INCOMING_DUST_SUN) continue;
+        }
 
-		// If no transactions found from external APIs, return empty result
-		return { pagination: { records: "0", pages: "0", page: "0" }, transactions: [] };
-	} catch (error) {
-		return { pagination: { records: "0", pages: "0", page: "0" }, transactions: [] };
-	}
+        rows.push(
+            buildRow(
+                {
+                    ...movement,
+                    hash: transaction.txID,
+                    block: transaction.blockNumber,
+                    timestamp: Number(transaction.block_timestamp || transaction.raw_data?.timestamp) || 0,
+                    status,
+                    feeSun: outgoing ? transaction.ret?.[0]?.fee : 0,
+                    traffic: outgoing ? "OUT" : "IN",
+                },
+                priceOf
+            )
+        );
+    }
+
+    return rows.sort((a, b) => b.timestamp - a.timestamp);
 };
 
-/**
- * Get TronScan transactions
- */
-const getTronScanTransactions = async (address, page, show, price) => {
-	try {
-		const start = parseInt(page) * parseInt(show);
-		const url = `${TRONSCAN_API}/transaction?sort=-timestamp&count=true&limit=${show}&start=${start}&address=${address}`;
+/** Pages cover the latest 200 transactions and the latest 200 token transfers of the address. */
+const getTransactions = async (params, query = {}) => {
+    const address = normalizeTronAddress(params.address);
+    const { page, show, offset } = getPageOptions(query);
+    // Spam is dropped after the request, so ask for more rows than the page needs.
+    const limit = Math.min((offset + show) * 3, PROVIDER_MAX_ROWS);
+    const fallback = "tron_transactions_unavailable";
 
-		const { data } = await axios.get(url, {
-			timeout: 10000,
-			validateStatus: function (status) {
-				return status < 500;
-			},
-			headers: {
-				"User-Agent": generateRandomUserAgent(),
-				Accept: "application/json",
-			},
-		});
+    const [transactions, trc20Transfers, priceOf] = await Promise.all([
+        tronGet(`/v1/accounts/${address}/transactions`, { params: { limit, search_internal: false }, fallback }),
+        tronGet(`/v1/accounts/${address}/transactions/trc20`, { params: { limit }, fallback }),
+        getTronPrices(),
+    ]);
+    const rows = mergeHistory({ transactions: transactions.data, trc20Transfers: trc20Transfers.data, address, priceOf }).slice(offset, offset + show);
 
-		if (data && data.data && data.data.length > 0) {
-			const rawTransactions = data.data.map((tx) => {
-				const value = tx.amount ? parseFloat(tx.amount) / Math.pow(10, 6) : 0;
-				const fiatValue = value * parseFloat(price);
-				const traffic = tx.ownerAddress === address ? "OUT" : "IN";
-
-				return {
-					hash: tx.hash,
-					block: tx.block.toString(),
-					from: tx.ownerAddress,
-					to: tx.toAddress,
-					value: value.toString(),
-					fiatValue: fiatValue.toFixed(2),
-					gas: "0",
-					gasPrice: "0",
-					nonce: "0",
-					input: "0x",
-					blocktime: Math.floor(tx.timestamp / 1000),
-					traffic: traffic,
-					method: tx.contractType ? `${tx.contractType} Contract` : "TRX transfer",
-					status: tx.confirmed ? "Success" : "Pending",
-					image: "https://s2.coinmarketcap.com/static/img/coins/64x64/1958.png",
-					date: moment(tx.timestamp).format("YYYY-MM-DD HH:mm:ss"),
-					age: moment(tx.timestamp).fromNow(),
-					txnFee: tx.cost ? (tx.cost.net_fee / Math.pow(10, 6)).toFixed(6) : "0",
-					confirmations: tx.confirmed ? "1" : "0",
-					energy: tx.cost ? tx.cost.energy_usage.toString() : "0",
-					bandwidth: tx.cost ? tx.cost.net_usage.toString() : "0",
-				};
-			});
-
-			const transactions = tronFormatter.formatTransactions(rawTransactions);
-
-			return {
-				pagination: {
-					records: data.total ? data.total.toString() : transactions.length.toString(),
-					pages: data.total ? Math.ceil(data.total / parseInt(show)).toString() : "1",
-					page: page,
-				},
-				transactions: transactions,
-			};
-		}
-
-		return null;
-	} catch (error) {
-		return null;
-	}
+    return {
+        pagination: { page: String(page), records: String(rows.length), show: String(show) },
+        transactions: rows,
+    };
 };
 
-/**
- * Get transaction status/details for a Tron transaction
- */
-const getTransactionStatus = async (params) => {
-	try {
-		const { id } = params;
+const sumFiat = (tokens) => parseFloat(tokens.reduce((sum, token) => sum + token.fiatBalance, 0).toFixed(4));
 
-		const response = await instance.get(`${TRONSCAN_API}/transaction-info?hash=${id}`, {
-			headers: { "user-agent": generateRandomUserAgent() },
-			timeout: 10000,
-		});
+/** A balance that could not be read is an error, never a zero. The history is optional here. */
+const getAddress = async (params) => {
+    const address = normalizeTronAddress(params.address);
+    const priceOf = await getTronPrices();
 
-		const tx = response.data;
+    const [{ activated, tokens }, history] = await Promise.all([
+        getAssets(address, priceOf),
+        getTransactions({ address }, { page: "0", show: String(DEFAULT_PAGE_SIZE) }).catch(() => null),
+    ]);
+    const native = tokens[0];
+    const fiatBalance = sumFiat(tokens);
 
-		if (!tx || !tx.hash) return { error: "Transaction not found", code: "TRANSACTION_NOT_FOUND" };
-
-		const transferAmount = tx.amount ?? tx.contractData?.amount ?? 0;
-		const value = (Number(transferAmount) / Math.pow(10, 6)).toFixed(6);
-		const failed = tx.contractRet && tx.contractRet !== "SUCCESS";
-		const feeSun = tx.cost ? Number(tx.cost.fee ?? Number(tx.cost.net_fee || 0) + Number(tx.cost.energy_fee || 0)) : 0;
-		const fee = (feeSun / Math.pow(10, 6)).toFixed(6);
-		const timestamp = Math.floor(Number(tx.timestamp || 0) / 1000);
-		const status = failed ? "failed" : tx.confirmed ? "success" : "pending";
-
-		return {
-			// Lector de la extension (TransactionDetailModel)
-			id: tx.hash,
-			hash: tx.hash,
-			from: tx.ownerAddress || "",
-			to: tx.toAddress || "",
-			block: tx.block != null ? String(tx.block) : "",
-			status,
-			amount: value,
-			symbol: "TRX",
-			network: "tron",
-			date: timestamp ? moment.unix(timestamp).utc().format("YYYY-MM-DD HH:mm:ss") : "",
-			timestamp: timestamp ? String(timestamp) : "",
-			age: timestamp ? moment.unix(timestamp).fromNow() : "",
-			transactionFee: fee,
-			transactionFeeFiat: "0",
-			fiatAmount: 0,
-			gasPrice: "",
-			gwei: "",
-			observation: "",
-			image: "",
-			transactionType: tx.contractType === 1 ? "transfer" : "call",
-			tokensTransferred: [],
-			// Campos del camino anterior
-			blockNumber: tx.block,
-			confirmations: tx.confirmed ? 1 : 0,
-			value,
-			fee,
-			energy: tx.cost ? String(tx.cost.energy_usage ?? 0) : "0",
-			bandwidth: tx.cost ? String(tx.cost.net_usage ?? 0) : "0",
-		};
-	} catch (error) {
-		console.error("Error getting Tron transaction status:", error?.message || error);
-		return { error: "Failed to fetch transaction status", code: "TRANSACTION_STATUS_UNAVAILABLE" };
-	}
+    return {
+        _balance: native.amount,
+        _fiatBalance: String(fiatBalance),
+        account: { asset: "TRX", fiatBalance: native.fiatBalance, price: native.price },
+        activated,
+        address,
+        balance: native.amount,
+        fiatBalance,
+        network: "tron",
+        tokenHoldings: { balance: String(fiatBalance), total: tokens.length, tokens },
+        transactions: history?.transactions || [],
+        transactionsUnavailable: !history,
+    };
 };
 
-/**
- * Get energy and bandwidth tracker information for Tron
- */
-const getGasTracker = async (query) => {
-	try {
-		// Tron uses energy and bandwidth instead of gas
-		// These are more complex than simple gas prices
-		return {
-			energyPrice: "420", // SUN per energy unit (typical)
-			bandwidthPrice: "1000", // SUN per bandwidth unit (typical)
-			freezeForEnergy: "1000000", // TRX required to freeze for energy
-			freezeForBandwidth: "1000000", // TRX required to freeze for bandwidth
-			note: "Tron uses Energy and Bandwidth instead of gas. Users can freeze TRX to obtain these resources.",
-			recommendations: {
-				lowUsage: "Freeze 100 TRX for basic transactions",
-				mediumUsage: "Freeze 1000 TRX for regular DApp usage",
-				highUsage: "Freeze 10000 TRX for heavy smart contract interactions",
-			},
-		};
-	} catch (error) {
-		return { error: "Failed to fetch energy tracker data" };
-	}
+const getTokens = async (params, query = {}) => {
+    const address = normalizeTronAddress(params.address);
+    const { show, offset } = getPageOptions({ show: "100", ...query });
+    const { tokens } = await getAssets(address, await getTronPrices());
+
+    return { balance: String(sumFiat(tokens)), total: tokens.length, tokens: tokens.slice(offset, offset + show) };
 };
 
-/**
- * Get portfolio summary for a Tron address
- */
 const getPortfolioSummary = async (params) => {
-	try {
-		const { address } = params;
+    const address = normalizeTronAddress(params.address);
+    const { tokens } = await getAssets(address, await getTronPrices());
+    const [native, ...others] = tokens;
 
-		// Get TRX balance and price
-		let trxBalance = "0";
-		let trxPrice = "0";
-		try {
-			const balanceResponse = await instance.post(
-				`${TRON_GRID_API}/v1/accounts/${address}`,
-				{},
-				{
-					headers: { "Content-Type": "application/json" },
-				}
-			);
+    return {
+        address,
+        lastUpdated: new Date().toISOString(),
+        tokenCount: others.length,
+        tokens: others,
+        totalPortfolioValue: sumFiat(tokens).toFixed(2),
+        totalTokenValue: sumFiat(others).toFixed(2),
+        trxBalance: native.amount,
+        trxPrice: native.price,
+        trxValue: native.fiatBalance.toFixed(2),
+    };
+};
 
-			if (balanceResponse.data && balanceResponse.data.data && balanceResponse.data.data[0]) {
-				const account = balanceResponse.data.data[0];
-				trxBalance = account.balance ? (account.balance / Math.pow(10, 6)).toString() : "0";
-			}
+/** Token transfers of the curated contracts recorded in the receipt. */
+const readTransferLogs = (receipt, priceOf) =>
+    (receipt?.log || []).flatMap((log) => {
+        const token = TOKENS_BY_CONTRACT.get(hexToTronAddress(log.address));
+        if (!token || log.topics?.[0] !== TRC20_TRANSFER_TOPIC || log.topics.length < 3 || !/^[0-9a-f]{64}$/i.test(log.data || "")) return [];
 
-			const priceData = await getTRXPrice();
-			trxPrice = priceData || "0";
-		} catch (error) {}
+        const amount = atomicToDecimalString(BigInt(`0x${log.data}`).toString(), token.decimals);
+        return [
+            {
+                amount,
+                fiatAmount: calculateFiatBalance(amount, priceOf(token.symbol)),
+                from: hexToTronAddress(log.topics[1].slice(-40)),
+                icon: token.image,
+                network: "tron",
+                symbol: token.symbol,
+                to: hexToTronAddress(log.topics[2].slice(-40)),
+                token: token.name,
+            },
+        ];
+    });
 
-		// Get all tokens
-		const tokensData = await getTokens({ address }, { show: "100" });
-		const tokens = tokensData.tokens || [];
-		const totalTokenValue = tokensData.totalFiatBalance || 0;
+const getTransactionStatus = async (params) => {
+    const hash = normalizeTransactionHash(params.id);
+    const fallback = "tron_transaction_unavailable";
+    const [transaction, receipt, priceOf] = await Promise.all([
+        tronPost("/wallet/gettransactionbyid", { value: hash }, { fallback }),
+        tronPost("/wallet/gettransactioninfobyid", { value: hash }, { fallback }),
+        getTronPrices(),
+    ]);
+    if (!transaction.txID) throw tronError("tron_transaction_not_found", 404);
 
-		// Calculate total portfolio value
-		const trxValue = parseFloat(trxBalance) * parseFloat(trxPrice);
-		const totalPortfolioValue = trxValue + totalTokenValue;
+    const movement = readContract(transaction);
+    const mined = Boolean(receipt.blockNumber);
+    const failed = contractStatus(transaction) === "failed" || receipt.result === "FAILED";
+    const timestamp = Number(receipt.blockTimeStamp || transaction.raw_data?.timestamp) || 0;
+    const amount = atomicToDecimalString(movement.atomic, movement.decimals);
+    const fee = trxFromSun(receipt.fee || 0);
 
-		return {
-			address,
-			totalPortfolioValue: totalPortfolioValue.toFixed(2),
-			trxBalance: parseFloat(trxBalance).toFixed(6),
-			trxValue: trxValue.toFixed(2),
-			trxPrice: trxPrice,
-			tokenCount: tokens.length,
-			totalTokenValue: totalTokenValue.toFixed(2),
-			tokens: tokens,
-			lastUpdated: new Date().toISOString(),
-		};
-	} catch (error) {
-		return { error: "Failed to fetch portfolio summary" };
-	}
+    return {
+        // Same fields as the EVM detail, which is what the extension reads.
+        id: hash,
+        hash,
+        from: movement.from,
+        to: movement.to,
+        block: mined ? String(receipt.blockNumber) : "",
+        status: failed ? "failed" : mined ? "success" : "pending",
+        amount,
+        symbol: movement.asset,
+        network: "tron",
+        image: TOKENS_BY_CONTRACT.get(movement.assetType)?.image || TRX_LOGO,
+        date: formatDate(timestamp),
+        timestamp: timestamp ? String(Math.floor(timestamp / 1000)) : "",
+        age: timestamp ? moment(timestamp).fromNow() : "",
+        transactionFee: fee,
+        transactionFeeFiat: String(calculateFiatBalance(fee, priceOf("TRX"))),
+        fiatAmount: calculateFiatBalance(amount, priceOf(movement.asset)),
+        gasPrice: "",
+        gwei: "",
+        observation: "",
+        transactionType: ["native", "token"].includes(movement.kind) ? "transfer" : "call",
+        tokensTransferred: readTransferLogs(receipt, priceOf),
+        energy: String(receipt.receipt?.energy_usage_total || 0),
+        bandwidth: String(receipt.receipt?.net_usage || 0),
+    };
+};
+
+const FEE_PARAMETERS = {
+    getEnergyFee: "energyPrice",
+    getTransactionFee: "bandwidthPrice",
+    getFreeNetLimit: "freeBandwidthPerDay",
+    getCreateNewAccountFeeInSystemContract: "accountActivationFee",
+};
+const FEE_TTL_MS = 10 * 60 * 1000;
+let cachedFees = null;
+
+/** Prices the network charges now, in sun. They change by vote: energy went from 420 to 100. */
+const getGasTracker = async () => {
+    if (cachedFees && Date.now() - cachedFees.at < FEE_TTL_MS) return cachedFees.value;
+
+    const body = await tronGet("/wallet/getchainparameters", { fallback: "tron_fees_unavailable" });
+    const value = { unit: "sun" };
+    for (const { key, value: amount } of body.chainParameter || []) {
+        if (FEE_PARAMETERS[key]) value[FEE_PARAMETERS[key]] = String(amount || 0);
+    }
+    if (!value.energyPrice || !value.bandwidthPrice) throw tronError("tron_fees_unavailable", 502);
+
+    cachedFees = { at: Date.now(), value };
+    return value;
 };
 
 module.exports = {
-	getAddress,
-	getTokens,
-	getTransactionsList,
-	getTransactionStatus,
-	getGasTracker,
-	getPortfolioSummary,
+    decodeTrc20Transfer,
+    getAddress,
+    getGasTracker,
+    getNativeBalance,
+    getPortfolioSummary,
+    getTokens,
+    getTransactionStatus,
+    getTransactions,
+    mergeHistory,
 };

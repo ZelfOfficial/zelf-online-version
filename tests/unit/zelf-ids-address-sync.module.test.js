@@ -27,6 +27,7 @@ jest.mock("../../Repositories/Tags/modules/tags-arweave.module", () => ({
 
 const HumanAuthnModule = require("../../Repositories/HumanAuthn/modules/human-authn.module");
 const TagsArweaveModule = require("../../Repositories/Tags/modules/tags-arweave.module");
+const TagAddressIndexModule = require("../../Repositories/Tags/modules/tag-address-index.module");
 const {
     buildAddressSourceFromSync,
     partitionSyncAddresses,
@@ -113,6 +114,33 @@ describe("zelf-ids-address-sync.module", () => {
                 zelfProofQRCode: "data:image/png;base64,abc",
             })
         ).rejects.toMatchObject({ message: "409:no_addresses_to_sync", status: 409 });
+    });
+
+    test("a wallet that already has the other networks can add Tron, and it is indexed right away", async () => {
+        const indexRecords = jest.spyOn(TagAddressIndexModule, "indexRecords").mockResolvedValue(undefined);
+        const TRON = "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH";
+        const publicData = { tagName: "qa99.zelf", domain: "zelf", ethAddress: "0x01", tonAddress: VALID_TON_A };
+
+        const result = await applyAddressSyncToRecord({
+            tagRecord: { tagObject: { publicData, zelfProofQRCode: "data:image/png;base64,abc" }, ipfs: [{ id: "pin-1" }] },
+            tagKey: "tagName",
+            syncPublicData: { tronAddress: TRON },
+        });
+
+        expect(result.updated).toEqual(["tron"]);
+        expect(result.tagObject.publicData).toMatchObject({ tronAddress: TRON, tonAddress: VALID_TON_A });
+        expect(indexRecords).toHaveBeenCalledWith([{ id: "pin-1", publicData: expect.objectContaining({ tronAddress: TRON }) }], {
+            domain: "zelf",
+            source: "sync",
+            force: true,
+        });
+        indexRecords.mockRestore();
+    });
+
+    test("a mistyped Tron address is rejected, not stored", () => {
+        const { accepted, rejected } = partitionSyncAddresses({ tronAddress: "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdJ" });
+        expect(rejected).toEqual({ tron: "invalid_address" });
+        expect(accepted.tronAddress).toBeUndefined();
     });
 
     test("repinOfflineAddressSync skips Arweave when domain gate is off", async () => {

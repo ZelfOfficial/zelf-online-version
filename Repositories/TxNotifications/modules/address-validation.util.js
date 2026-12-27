@@ -3,6 +3,7 @@ const bitcoin = require("bitcoinjs-lib");
 const { Address: TonAddress } = require("@ton/core");
 const bs58 = require("bs58").default || require("bs58");
 
+const { isTronAddress } = require("../../tron/modules/tron-address.util");
 const { NETWORKS } = require("./networks");
 
 /**
@@ -139,6 +140,9 @@ const validateSubstrate = (address) => {
     return { key: address, queryAddress: address };
 };
 
+/** Tron: base58check with the 0x41 prefix. Case matters, so the address is its own key. */
+const validateTron = (address) => (isTronAddress(address) ? { key: address, queryAddress: address } : null);
+
 const VALIDATORS = {
     evm: validateEvm,
     solana: validateSolana,
@@ -148,6 +152,7 @@ const VALIDATORS = {
     sui: validateSui,
     stellar: validateStellar,
     substrate: validateSubstrate,
+    tron: validateTron,
 };
 
 /** `{ key, queryAddress }` for a supported network, or null when the address is invalid. */
