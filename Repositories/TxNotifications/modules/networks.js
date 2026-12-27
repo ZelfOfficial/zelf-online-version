@@ -2,8 +2,8 @@
  * Networks the app may register for received-transfer push (Zelf #566).
  *
  * Keys are the exact lowercase keys of the registration contract. `watched`
- * networks have a watcher adapter; `polkadot` and `kusama` are accepted and
- * validated but not watched yet (phase 2).
+ * networks have a watcher adapter; `polkadot`, `kusama` and `tron` are accepted
+ * and validated but not watched yet (phase 2).
  */
 
 const EVM_NETWORKS = Object.freeze(["ethereum", "polygon", "bsc", "avalanche"]);
@@ -21,6 +21,7 @@ const NETWORKS = Object.freeze({
     stellar: { displayName: "Stellar", family: "stellar", nativeSymbol: "XLM", nativeDecimals: 7, watched: true },
     polkadot: { displayName: "Polkadot", family: "substrate", nativeSymbol: "DOT", nativeDecimals: 10, watched: false },
     kusama: { displayName: "Kusama", family: "substrate", nativeSymbol: "KSM", nativeDecimals: 12, watched: false },
+    tron: { displayName: "Tron", family: "tron", nativeSymbol: "TRX", nativeDecimals: 6, watched: false },
 });
 
 /**

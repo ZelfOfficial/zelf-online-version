@@ -42,6 +42,7 @@ describe("tags-addresses.module", () => {
                 sui: "suiAddress",
                 ton: "tonAddress",
                 aptos: "aptosAddress",
+                tron: "tronAddress",
                 xlm: "xlmAddress",
                 dot: "dotAddress",
                 ksm: "ksmAddress",
@@ -362,6 +363,22 @@ describe("tags-addresses.module", () => {
             expect(pages.continuations[0].keyvalues.arweaveAddress).toBe(allAddresses.arweaveAddress);
             expect(pages.continuations[0].keyvalues.ksmAddress).toBe(allAddresses.ksmAddress);
             expect(pages.continuations[0].keyvalues[CONTINUATION_LINK_KEY_2]).toBeUndefined();
+        });
+
+        test("a Tron address joins the overflow pin and leaves the other ten where they were", () => {
+            const input = {
+                reserved: { tagName: "miguel.zelf", domain: "zelf", extraParams: { type: "mainnet", v: 4 } },
+                tagName: "miguel.zelf",
+            };
+            const before = buildSearchablePinPages({ ...input, addresses: allAddresses });
+            const after = buildSearchablePinPages({ ...input, addresses: { ...allAddresses, tronAddress: "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH" } });
+
+            expect(after.primary).toEqual(before.primary);
+            expect(after.continuations).toHaveLength(1);
+            expect(after.continuations[0].keyvalues).toEqual({
+                ...before.continuations[0].keyvalues,
+                tronAddress: "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH",
+            });
         });
 
         test("referral keys reduce the primary address budget", () => {

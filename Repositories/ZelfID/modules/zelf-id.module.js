@@ -22,6 +22,7 @@ const { createStellarWallet } = require("../../Wallet/modules/stellar");
 const { createPolkadotWallet, createKusamaWallet } = require("../../Wallet/modules/polkadot-kusama");
 const { createTonWallet } = require("../../Wallet/modules/ton");
 const { createAptosWallet } = require("../../Wallet/modules/aptos");
+const { createTronWallet } = require("../../Wallet/modules/tron");
 const { decrypt, preview, previewWithLegacyFallback, applyPreviewHasPassword, _formattingError, ZELFPROOF_CLIENT_ERROR_STATUS } = require("../../ZelfProof/modules/zelf-proof.module");
 const OfflineProofModule = require("../../../Core/offline-proof");
 const config = require("../../../Core/config");
@@ -138,7 +139,7 @@ const leaseTag = async (params, authUser) => {
 
     const proofSecurityType = securityType === "withoutPassword" ? "" : securityType;
 
-    const { eth, btc, solana, sui, stellar, polkadot, kusama, ton, aptos, zkProof, mnemonic, arweave } = await _createWalletsFromPhrase({
+    const { eth, btc, solana, sui, stellar, polkadot, kusama, ton, aptos, tron, zkProof, mnemonic, arweave } = await _createWalletsFromPhrase({
         ...params,
         mnemonic: decryptedParams.mnemonic,
     });
@@ -174,7 +175,7 @@ const leaseTag = async (params, authUser) => {
     ZelfIdPartsModule.assignProperties(
         tagObject,
         dataToEncrypt,
-        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos },
+        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos, tron },
         { ...params, password: dataToEncrypt.password, referralTagObject },
         domainConfig
     );
@@ -193,7 +194,7 @@ const leaseTag = async (params, authUser) => {
 
     const pgp = await ZelfIdPartsModule.generatePGPKeys(
         dataToEncrypt,
-        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos },
+        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos, tron },
         password
     );
 
@@ -732,6 +733,7 @@ const _createWalletsFromPhrase = async (params) => {
     const kusama = await createKusamaWallet(_mnemonic);
     const ton = await createTonWallet(_mnemonic);
     const aptos = await createAptosWallet(_mnemonic);
+    const tron = createTronWallet(_mnemonic);
 
     const zkProof = await OfflineProofModule.createProof(_mnemonic);
     const arweave = await ArweaveModule.generateWalletFromMnemonic(_mnemonic);
@@ -746,6 +748,7 @@ const _createWalletsFromPhrase = async (params) => {
         kusama,
         ton,
         aptos,
+        tron,
         zkProof,
         mnemonic: _mnemonic,
         arweave,

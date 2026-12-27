@@ -157,15 +157,17 @@ describe("tx-notifications request shape", () => {
         expect(() => parseRegistrationBody(body)).toThrow(expect.objectContaining({ status: 400, code: "invalid_request" }));
     });
 
-    it("validates known networks, ignores unknown keys and marks polkadot/kusama as not watched", () => {
+    it("validates known networks, ignores unknown keys and marks polkadot, kusama and tron as not watched", () => {
         const resolved = resolveAddresses({
             ethereum: "0x28C6c06298d514Db089934071355E5743bf21d60",
             polkadot: "15oF4uVJwmo4TdGW7VfQxNLavjCXviqxT9S1MgbjMNHr6Sp5",
-            tron: "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+            tron: "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH",
+            dogecoin: "DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L",
         });
         expect(resolved.map((entry) => [entry.network, entry.watched])).toEqual([
             ["ethereum", true],
             ["polkadot", false],
+            ["tron", false],
         ]);
         expect(resolved[0].key).toBe("ethereum:0x28c6c06298d514db089934071355e5743bf21d60");
     });

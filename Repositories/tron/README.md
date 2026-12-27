@@ -1,247 +1,64 @@
-# Tron Blockchain Integration
+# Tron (TRX) backend
 
-This repository contains the backend integration for the Tron blockchain, providing comprehensive scraping and API functionality for Tron addresses, transactions, and token data.
+Read-only Tron data for the extension, Android and iOS: balances, TRC20 tokens, history, transaction detail and current network prices. Sending TRX or tokens is not part of this module yet.
 
-## Features
+## Provider and credentials
 
-- ✅ **Address Balance Tracking** - Get native TRX balances
-- ✅ **TRC20 Token Support** - Track all TRC20 tokens on Tron
-- ✅ **Transaction History** - Complete transaction listing with pagination
-- ✅ **Transaction Details** - Detailed transaction information
-- ✅ **Energy & Bandwidth Tracker** - Monitor Tron's unique resource system
-- ✅ **Price Integration** - Real-time TRX price from Binance
-- ✅ **Token Metadata** - Complete token information with icons
-- ✅ **OKLink API Integration** - Primary data source for comprehensive blockchain data
-- ✅ **Tron-Specific Features** - Energy, bandwidth, and freeze mechanisms
+Balances, history and fees come from [TronGrid](https://developers.tron.network/reference/background). Fiat prices come from Binance and CoinGecko.
 
-## API Endpoints
-
-### Address Information
+```env
+TRON_API_URL=https://api.trongrid.io
+TRON_API_KEY=your-trongrid-key
+# TRON_TIMEOUT_MS=10000
 ```
-GET /api/tron/address/:address
+
+**`TRON_API_KEY` is required on any server the apps use.** Without a key TronGrid accepts about one request per second for the whole server, then answers 429 and blocks the caller for a few seconds. One dashboard sends three requests at once, so without a key even a single user gets no history and sometimes no balance (503). Unit tests need no key. Keys are created for free at trongrid.io; keep the key in the server environment, never in a client.
+
+## Canonical derivation
+
+All clients must derive the address at:
+
+```text
+m/44'/195'/0'/0/0
 ```
-Returns comprehensive address information including:
-- Native TRX balance
-- TRC20 token holdings
-- Recent transactions
-- Total fiat value
 
-### Transaction History
+Shared verification vector:
+
+```text
+mnemonic: abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about
+address:  TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH
 ```
-GET /api/tron/address/:address/transactions?page=0&show=25
-```
-Returns paginated transaction history for an address.
 
-### Token Holdings
-```
-GET /api/tron/address/:address/tokens
-```
-Returns all TRC20 token holdings for an address.
+`tronAddress` is stored in the Zelf ID `publicData`. New Zelf IDs and recoveries include it. Opening an existing Zelf ID does not add it: the owner adds it from the app with "Add address", which uses the `zelf-ids` address sync.
 
-### Transaction Details
-```
-GET /api/tron/address/:address/transaction/:id
-```
-Returns detailed information about a specific transaction.
+## API
 
-### Portfolio Summary
-```
-GET /api/tron/address/:address/portfolio
-```
-Returns comprehensive portfolio summary with total value and token breakdown.
+Every endpoint needs the session JWT. Answers are `{ "data": ... }`; errors are `{ "code", "message" }`.
 
-### Energy & Bandwidth Tracker
-```
-GET /api/tron/energy-tracker
-POST /api/tron/energy-tracker
-```
-Returns current energy and bandwidth costs, freeze requirements, and recommendations.
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/tron/address/:address` | Dashboard: TRX balance, tokens, USD value and the 10 latest transactions |
+| `GET` | `/api/tron/address/:address/tokens?page=0&show=10` | TRX and known TRC20 tokens |
+| `GET` | `/api/tron/address/:address/transactions?page=0&show=10` | History, newest first |
+| `GET` | `/api/tron/address/:address/transaction/:id` | Transaction detail |
+| `GET` | `/api/tron/address/:address/portfolio` | Value summary |
+| `GET` | `/api/tron/energy-tracker` | Current energy, bandwidth and activation prices, in sun |
 
-## Data Sources
+## Behavior to know
 
-### Primary Sources
-- **Tron Grid API** (`https://api.trongrid.io`) - Native TRX balance and account data
-- **OKLink API** - Transaction history and TRC20 token data (primary source)
-- **TronScan API** (`https://apilist.tronscanapi.com`) - Fallback transaction details
+- **An unreadable balance is an error, never a zero.** If only the history fails, the dashboard still answers, with `transactionsUnavailable: true`.
+- **`activated: false`** means the account does not exist on the network yet. It can still hold tokens, and they are listed.
+- **Only the tokens in `data/common-tokens.json` are shown.** Anyone can create a token called "USDT", so the contract address decides, not the name.
+- **Address-poisoning spam is hidden:** zero-value token transfers and incoming payments under 0.001 TRX.
+- **The history covers the latest 200 transactions and the latest 200 token transfers** of the address.
+- **A price that cannot be read is `"0"`.** USDC and USDJ on Tron no longer trade at 1 USD, so they have no price here.
 
-### Price Data
-- **Binance API** - Real-time TRX and token prices
-- **CoinMarketCap** - Token metadata and icons
+## Fees
 
-## Address Format Supported
+Tron charges energy (contract calls) and bandwidth (bytes). An account without staked TRX pays both in TRX, also when it sends USDT. The prices change by vote, so read them from `/energy-tracker` instead of hard-coding them.
 
-### Tron Address
-```
-TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH
-```
-- 34 characters long
-- Starts with "T"
-- Base58 encoded format
-- Used for all Tron transactions
+## Tests
 
-## Common Tokens Supported
-
-The integration includes support for popular Tron tokens:
-- **USDT** - Tether USD (most popular stablecoin on Tron)
-- **USDC** - USD Coin
-- **USDJ** - JUST USD (Tron native stablecoin)
-- **BTT** - BitTorrent Token
-- **WIN** - WINk Token
-- **SUN** - SUN Token
-- **JST** - JUST Token
-- **NFT** - APENFT Token
-- **WTRX** - Wrapped TRX
-- **TUSD** - TrueUSD
-
-## Architecture
-
-### Standardized Chain Formatter
-The integration uses the standardized chain formatter to ensure consistent response format across all blockchain integrations.
-
-### Error Handling
-Comprehensive error handling with multiple fallback mechanisms:
-1. Primary: OKLink API
-2. Fallback: TronScan API
-3. Final fallback: Tron Grid API calls
-
-### Timeout Management
-- Overall API timeout: 8 seconds
-- Transaction fetch timeout: 6 seconds
-- Individual API call timeouts: 5-10 seconds
-
-## Implementation Notes
-
-### OKLink API Integration
-- Uses the same OKLink API key configuration as other blockchain integrations
-- Follows the exact same pattern as other integrations for consistency
-- Includes proper error handling and fallback mechanisms
-
-### Tron-Specific Features
-
-#### Energy and Bandwidth System
-Tron uses a unique resource system instead of traditional gas:
-- **Energy**: Required for smart contract execution
-- **Bandwidth**: Required for transaction processing
-- **Freeze Mechanism**: Users can freeze TRX to obtain these resources
-
-#### Transaction Costs
-- Basic TRX transfers: Free (using daily bandwidth allowance)
-- Smart contract calls: Require energy
-- Token transfers: May require energy depending on contract
-
-### Performance Optimization
-- Parallel API calls where possible
-- Controlled timeouts to prevent hanging
-- Efficient token balance retrieval
-- Multiple fallback APIs for reliability
-
-### Security Features
-- Input validation for Tron address format (Base58)
-- JWT authentication for all endpoints
-- Rate limiting through session middleware
-- Secure API key management
-
-## Tron-Specific Advantages
-
-### Low Transaction Costs
-- Free basic transactions with bandwidth allowance
-- Very low energy costs for smart contracts
-- No gas fee volatility like Ethereum
-
-### High Throughput
-- ~2000 transactions per second
-- 3-second block confirmation time
-- Excellent for DeFi and DApp usage
-
-### Energy Efficiency
-- Delegated Proof of Stake consensus
-- Environmentally friendly compared to PoW chains
-- Efficient resource allocation system
-
-## Testing
-
-To test the integration, you can use the following test addresses:
-- **Test Address**: `TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH` (Example Tron address)
-- **USDT Contract**: `TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`
-
-### Example API Calls
 ```bash
-# Get address information
-GET /api/tron/address/TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH
-
-# Get transaction history
-GET /api/tron/address/TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH/transactions?page=0&show=10
-
-# Get portfolio summary
-GET /api/tron/address/TLyqzVGLV1srkB7dToTAEqgDSfPtXRJZYH/portfolio
+npx jest tests/unit/tron-wallet.test.js tests/unit/tron-scrapping.module.test.js
 ```
-
-## Error Responses
-
-The API returns standardized error responses:
-```json
-{
-  "error": "Error message description"
-}
-```
-
-Common error scenarios:
-- Invalid address format (must be Base58 starting with 'T')
-- API timeout
-- Network connectivity issues
-- Rate limiting
-
-## Energy & Bandwidth Guide
-
-### Resource Requirements
-- **TRX Transfer**: ~268 bandwidth (free with daily allowance)
-- **TRC20 Transfer**: ~345 bandwidth + ~14,000 energy
-- **Smart Contract Call**: Varies by complexity
-
-### Freeze Recommendations
-- **Light Usage**: 100 TRX frozen
-- **Regular Usage**: 1,000 TRX frozen
-- **Heavy Usage**: 10,000+ TRX frozen
-
-### Cost Calculation
-- **Energy Price**: ~420 SUN per unit
-- **Bandwidth Price**: ~1,000 SUN per unit
-- **1 TRX** = 1,000,000 SUN
-
-## Dependencies
-
-- axios: HTTP client for API calls
-- moment: Date/time formatting
-- joi: Input validation
-- standardized-chain-formatter: Response formatting
-- oklink module: API key management
-
-## Comparison with Other Blockchains
-
-| Feature | Tron | Ethereum | BSC | Polygon |
-|---------|------|----------|-----|---------|
-| **Transaction Cost** | Very Low/Free | High | Low | Very Low |
-| **Speed** | Fast (~3s) | Slow (~15s) | Fast (~3s) | Fast (~2s) |
-| **Throughput** | 2000 TPS | 15 TPS | 100 TPS | 65000 TPS |
-| **Resource Model** | Energy/Bandwidth | Gas | Gas | Gas |
-| **Stablecoin Adoption** | Very High (USDT) | High | Medium | Medium |
-
-## DeFi Ecosystem
-
-### Major DApps
-- **JustSwap**: DEX and DeFi protocol
-- **SUN.io**: Comprehensive DeFi platform
-- **WINk**: Gaming and betting platform
-- **APENFT**: NFT marketplace
-
-### Stablecoin Dominance
-- Tron hosts the largest amount of USDT in circulation
-- Major choice for stablecoin transfers due to low fees
-- High liquidity and adoption in Asian markets
-
-## Future Enhancements
-
-- Support for Tron's upcoming privacy features
-- Integration with DeFi protocol APIs
-- Enhanced energy/bandwidth optimization
-- Cross-chain bridge integration

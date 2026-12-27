@@ -73,15 +73,18 @@ const entriesForRecord = (record) => {
     return entries;
 };
 
-/** Fire-and-forget: search latency must never depend on this write. */
-const indexRecords = (records = [], { domain, source } = {}) => {
+/**
+ * Fire-and-forget: search latency must never depend on this write.
+ * `force` writes a record that was indexed a moment ago, for a caller that just changed its addresses.
+ */
+const indexRecords = (records = [], { domain, source, force = false } = {}) => {
     if (!_isReady()) return;
 
     const operations = [];
 
     for (const record of records) {
         const cacheKey = `${record?.id || ""}|${_baseTagName(record?.publicData || {}) || ""}`;
-        if (recentlyIndexed.has(cacheKey)) continue;
+        if (!force && recentlyIndexed.has(cacheKey)) continue;
 
         const entries = entriesForRecord(record);
         if (!entries.length) continue;

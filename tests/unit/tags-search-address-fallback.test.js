@@ -8,6 +8,7 @@ const { MongoMemoryServer } = require("mongodb-memory-server");
 const IPFS = require("../../Core/ipfs");
 const TagsIPFSModule = require("../../Repositories/Tags/modules/tags-ipfs.module");
 const { searchTag } = require("../../Repositories/Tags/modules/tags-search.module");
+const TagAddressIndexModule = require("../../Repositories/Tags/modules/tag-address-index.module");
 const TagAddressIndex = require("../../Repositories/Tags/models/tag-address-index.model");
 
 const TAG_NAME = "qa.zelf";
@@ -15,6 +16,7 @@ const DOMAIN = "zelf";
 const INDEX_APTOS = "0xeb663b681209e7087d681c5d3eed12aaa8e1915e7c87794542c3f96e94b3d3bf";
 const DECOY_APTOS = "0x0000000000000000000000000000000000000000000000000000000000000002";
 const CONTINUATION_APTOS = "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const TRON = "TUEZSdKsoDHQMeZwihtdoBiN46zxhGWYdH";
 const PRIMARY_DOT = "13QEUFdyedm9SUt15yZCCJ3mejjSRqkTrh2okWZYhd388bni";
 const WRONG_DOT = "5WrongDotAddressShouldNotWin000000000000000";
 
@@ -122,7 +124,7 @@ describe("tag search address hydration fallback", () => {
     });
 
     test("keeps the continuation address when the lookup succeeds", async () => {
-        TagsIPFSModule.get.mockResolvedValue(pin(packedAddresses()));
+        TagsIPFSModule.get.mockResolvedValue(pin({ ...packedAddresses(), tronAddress: TRON }));
         IPFS.filter.mockImplementation(async (key) => {
             if (key !== "_tagName") return [];
             return [
@@ -144,5 +146,24 @@ describe("tag search address hydration fallback", () => {
         expect(result.tagObject.publicData.aptosAddress).toBe(CONTINUATION_APTOS);
         expect(result.tagObject.publicData.dotAddress).toBe(PRIMARY_DOT);
         expect(result.available).toBe(false);
+    });
+
+    test("finds a Tron address that was just added, without more Pinata lookups", async () => {
+        const complete = packedAddresses(CONTINUATION_APTOS);
+        TagsIPFSModule.get.mockResolvedValue(pin(complete));
+        expect((await search()).tagObject.publicData.tronAddress).toBeUndefined();
+
+        // The search above already indexed this record; the sync has to write over it.
+        await TagAddressIndexModule.indexRecords([{ id: "pin-qa", publicData: { ...complete, tagName: TAG_NAME, tronAddress: TRON } }], {
+            domain: DOMAIN,
+            source: "sync",
+            force: true,
+        });
+        const result = await search();
+
+        expect(result.tagObject.publicData.tronAddress).toBe(TRON);
+        expect(result.tagObject.publicData.aptosAddress).toBe(CONTINUATION_APTOS);
+        expect(IPFS.filter).not.toHaveBeenCalled();
+        await expect(TagAddressIndexModule.findTagNames("tronAddress", TRON)).resolves.toEqual([TAG_NAME]);
     });
 });

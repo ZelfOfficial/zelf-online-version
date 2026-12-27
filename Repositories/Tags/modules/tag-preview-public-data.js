@@ -2,7 +2,7 @@
 // Only fill public address fields from the preview of that record's own proof.
 const ADDRESS_FIELDS = [
     "ethAddress", "evmAddress", "solanaAddress", "btcAddress", "suiAddress", "xlmAddress",
-    "kusamaAddress", "polkadotAddress", "tonAddress", "aptosAddress",
+    "kusamaAddress", "polkadotAddress", "tonAddress", "aptosAddress", "tronAddress",
 ];
 const value = (input) => typeof input === "string" ? input.trim() : "";
 const canonicalName = (input) => value(input).toLowerCase().replace(/\.hold$/, "");

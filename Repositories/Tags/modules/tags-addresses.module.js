@@ -21,7 +21,7 @@ const CONTINUATION_LINK_KEY_2 = "__tagName";
 
 const TOP_LEVEL_ADDRESS_FIELDS = ["ethAddress", "solanaAddress"];
 
-const ADDRESS_FIELDS_ORDER = ["btc", "arweave", "sui", "xlm", "dot", "ksm", "ton", "aptos"];
+const ADDRESS_FIELDS_ORDER = ["btc", "arweave", "sui", "xlm", "dot", "ksm", "ton", "aptos", "tron"];
 
 const SHORT_STORAGE_TO_APP = {
     btc: "btcAddress",
@@ -32,6 +32,7 @@ const SHORT_STORAGE_TO_APP = {
     ksm: "ksmAddress",
     ton: "tonAddress",
     aptos: "aptosAddress",
+    tron: "tronAddress",
 };
 
 const APP_TO_SHORT_STORAGE = {
@@ -43,6 +44,7 @@ const APP_TO_SHORT_STORAGE = {
     ksmAddress: "ksm",
     tonAddress: "ton",
     aptosAddress: "aptos",
+    tronAddress: "tron",
 };
 
 const APP_ADDRESS_FIELDS = [
@@ -55,6 +57,7 @@ const APP_ADDRESS_FIELDS = [
     "ksmAddress",
     "tonAddress",
     "aptosAddress",
+    "tronAddress",
 ];
 
 const SEARCHABLE_ADDRESS_FIELDS = [
@@ -68,6 +71,8 @@ const SEARCHABLE_ADDRESS_FIELDS = [
     "aptosAddress",
     "dotAddress",
     "ksmAddress",
+    // Last on purpose: the order decides which pin page holds each address of an existing record.
+    "tronAddress",
 ];
 
 const STANDALONE_ADDRESS_FIELDS = TOP_LEVEL_ADDRESS_FIELDS;

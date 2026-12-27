@@ -4,6 +4,7 @@
  */
 const TagsIPFSModule = require("../../Tags/modules/tags-ipfs.module");
 const TagsArweaveModule = require("../../Tags/modules/tags-arweave.module");
+const TagAddressIndexModule = require("../../Tags/modules/tag-address-index.module");
 const { getDomainConfig } = require("../../Tags/config/supported-domains");
 const { referralPinKeyvalues } = require("../../Tags/modules/referral-reward.util");
 const { verifyAddressSyncOwnership } = require("../../Tags/modules/address-sync-ownership.util");
@@ -30,6 +31,7 @@ const SYNC_FIELD_TO_NETWORK = {
     dotAddress: "polkadot",
     tonAddress: "ton",
     aptosAddress: "aptos",
+    tronAddress: "tron",
 };
 
 const CANONICAL_FIELD_ALIASES = {
@@ -40,6 +42,7 @@ const CANONICAL_FIELD_ALIASES = {
     suiAddress: ["suiAddress"],
     tonAddress: ["tonAddress"],
     aptosAddress: ["aptosAddress"],
+    tronAddress: ["tronAddress"],
 };
 
 const normalizeTagName = (tagName, domain) => {
@@ -112,6 +115,7 @@ const buildAddressSourceFromSync = (publicData, accepted) => {
     apply("ksmAddress");
     apply("tonAddress");
     apply("aptosAddress");
+    apply("tronAddress");
 
     return next;
 };
@@ -124,6 +128,7 @@ const PERSISTED_ADDRESS_FIELDS = [
     "ksmAddress",
     "tonAddress",
     "aptosAddress",
+    "tronAddress",
 ];
 
 const addressFieldsChanged = (before, after) =>
@@ -330,6 +335,14 @@ const applyAddressSyncToRecord = async ({ tagRecord, tagKey, syncPublicData, zel
     if (!updated.length) {
         throwNoAddressesToSync(rejected);
     }
+
+    // A name search skips the overflow pin when Aptos, DOT and KSM are already known, which is the case
+    // of every wallet that only adds a newer network. The index is what fills the new address there.
+    await TagAddressIndexModule.indexRecords([{ id: tagObject.ipfs?.id, publicData: afterPublicData }], {
+        domain: beforePublicData.domain || domain,
+        source: "sync",
+        force: true,
+    });
 
     await recordSyncedNonEvmChains({ publicData: beforePublicData, networks: updated });
 

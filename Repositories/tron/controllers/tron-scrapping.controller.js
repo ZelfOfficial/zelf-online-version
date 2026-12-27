@@ -1,123 +1,28 @@
-const {
-	getAddress,
-	getTokens,
-	getTransactionsList,
-	getTransactionStatus,
-	getGasTracker,
-	getPortfolioSummary,
-} = require("../modules/tron-scrapping.module");
+const Module = require("../modules/tron-scrapping.module");
+const { errorHandler } = require("../../../Core/http-handler");
 
-/**
- * Get comprehensive address information for Tron
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const address = async (ctx) => {
-	try {
-		const { address } = ctx.request.params;
-
-		const data = await getAddress({ address, ...ctx.request.query });
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron address controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
+const handle = async (ctx, callback) => {
+    try {
+        ctx.body = { data: await callback() };
+    } catch (error) {
+        const exception = errorHandler(error);
+        ctx.status = exception.status || 500;
+        ctx.body = { code: exception.code, message: exception.message };
+    }
 };
 
-/**
- * Get TRC20 tokens for a Tron address
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const tokens = async (ctx) => {
-	try {
-		const { address } = ctx.request.params;
-
-		const data = await getTokens({ address }, ctx.request.query);
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron tokens controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
-};
-
-/**
- * Get transaction list for a Tron address
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const transactions = async (ctx) => {
-	try {
-		const { address } = ctx.request.params;
-
-		const data = await getTransactionsList({ address, ...ctx.request.query });
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron transactions controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
-};
-
-/**
- * Get transaction status/details for a Tron transaction
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const transactionStatus = async (ctx) => {
-	try {
-		const { id } = ctx.params;
-
-		const data = await getTransactionStatus({ id });
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron transaction status controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
-};
-
-/**
- * Get energy and bandwidth tracker information for Tron
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const gasTracker = async (ctx) => {
-	try {
-		const data = await getGasTracker(ctx.request.query);
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron energy tracker controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
-};
-
-/**
- * Get portfolio summary for a Tron address (like OKLink dashboard)
- * @param {Object} req - Request object
- * @param {Object} res - Response object
- */
-const portfolioSummary = async (ctx) => {
-	try {
-		const { address } = ctx.request.params;
-
-		const data = await getPortfolioSummary({ address });
-		ctx.body = data;
-	} catch (error) {
-		console.error("Tron portfolio summary controller error:", error.message);
-		ctx.status = 500;
-		ctx.body = { error: "Internal server error" };
-	}
-};
+const address = async (ctx) => handle(ctx, () => Module.getAddress(ctx.params));
+const tokens = async (ctx) => handle(ctx, () => Module.getTokens(ctx.params, ctx.request.query));
+const transactions = async (ctx) => handle(ctx, () => Module.getTransactions(ctx.params, ctx.request.query));
+const transactionStatus = async (ctx) => handle(ctx, () => Module.getTransactionStatus(ctx.params));
+const gasTracker = async (ctx) => handle(ctx, () => Module.getGasTracker());
+const portfolioSummary = async (ctx) => handle(ctx, () => Module.getPortfolioSummary(ctx.params));
 
 module.exports = {
-	address,
-	tokens,
-	transactions,
-	transactionStatus,
-	gasTracker,
-	portfolioSummary,
+    address,
+    gasTracker,
+    portfolioSummary,
+    tokens,
+    transactionStatus,
+    transactions,
 };

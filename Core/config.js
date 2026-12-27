@@ -459,6 +459,11 @@ const configuration = {
         timeoutMs: Number(process.env.APTOS_TIMEOUT_MS) || 30000,
         maxGasAmount: Number(process.env.APTOS_MAX_GAS_AMOUNT) || 200000,
     },
+    tron: {
+        apiUrl: (process.env.TRON_API_URL || "https://api.trongrid.io").replace(/\/+$/, ""),
+        apiKey: process.env.TRON_API_KEY || "",
+        timeoutMs: Number(process.env.TRON_TIMEOUT_MS) || 10000,
+    },
     canton: {
         network: process.env.CANTON_NETWORK || "devnet",
         ledgerApiUrl: process.env.CANTON_LEDGER_API_URL || "",

@@ -68,7 +68,7 @@ const leaseRecovery = async (payload, authUser) => {
     // Restoring an account is not a new referral, so the reward cap is not applied here.
     const referralTagObject = await ZelfIdModule._validateReferral(referralTagName, authUser, domainConfig);
 
-    const { eth, btc, solana, sui, stellar, polkadot, kusama, ton, aptos, zkProof, mnemonic, arweave } = await ZelfIdModule._createWalletsFromPhrase({
+    const { eth, btc, solana, sui, stellar, polkadot, kusama, ton, aptos, tron, zkProof, mnemonic, arweave } = await ZelfIdModule._createWalletsFromPhrase({
         faceBase64: face,
         password,
         type: "import",
@@ -113,7 +113,7 @@ const leaseRecovery = async (payload, authUser) => {
     ZelfIdPartsModule.assignProperties(
         tagObject,
         dataToEncrypt,
-        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos },
+        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos, tron },
         { ...payload, password, referralTagObject },
         domainConfig
     );
@@ -128,7 +128,7 @@ const leaseRecovery = async (payload, authUser) => {
 
     const pgp = await ZelfIdPartsModule.generatePGPKeys(
         dataToEncrypt,
-        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos },
+        { eth, btc, solana, sui, stellar, arweave, polkadot, kusama, ton, aptos, tron },
         password || rawPassword
     );
 

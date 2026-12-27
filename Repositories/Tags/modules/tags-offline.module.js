@@ -82,6 +82,9 @@ const _getExtraPublicData = async (password, zelfProof, syncPublicData) => {
     if (syncPublicData.aptosAddress) {
         extraKeys.aptosAddress = syncPublicData.aptosAddress;
     }
+    if (syncPublicData.tronAddress) {
+        extraKeys.tronAddress = syncPublicData.tronAddress;
+    }
 
     return extraKeys;
 };
@@ -169,6 +172,7 @@ const _syncOfflineTag = async (tagRecord, tagKey, syncPublicData, sync, password
         ksmAddress: syncPublicData.ksmAddress || syncPublicData.kusamaAddress || tagObject.publicData.ksmAddress,
         tonAddress: tagObject.publicData.tonAddress || syncPublicData.tonAddress,
         aptosAddress: syncPublicData.aptosAddress || tagObject.publicData.aptosAddress,
+        tronAddress: syncPublicData.tronAddress || tagObject.publicData.tronAddress,
     };
 
     // -=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
@@ -342,6 +346,9 @@ const leaseOfflineTag = async (params, authUser) => {
     }
     if (extraPublicData?.aptosAddress) {
         tagObject.aptosAddress = extraPublicData.aptosAddress;
+    }
+    if (extraPublicData?.tronAddress) {
+        tagObject.tronAddress = extraPublicData.tronAddress;
     }
 
     const securityType = password ? (/^\d{6}$/.test(password) ? "pin" : "password") : null;
