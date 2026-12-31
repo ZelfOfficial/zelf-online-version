@@ -5,7 +5,7 @@ const axios = require("axios");
 const moment = require("moment");
 const https = require("https");
 
-const config = require("../../../Core/config");
+require("../../../Core/config");
 const { mapGasOracleToTrackerShape, weiHexToGwei, weiHexToEth, gasTrackerFromNetworkGwei } = require("./etherscan-gas-tracker.util");
 const { getCleanInstance } = require("../../../Core/axios");
 const {
@@ -31,6 +31,7 @@ const {
     buildListResponse,
     fetchTransactionsFromEtherscanV2,
     fetchTransactionsFromRouteScan,
+    resolveEtherscanApiKey,
     runTransactionProviderLadder,
     withTxListDeadline,
     DEFAULT_TX_TIMEOUT_MS,
@@ -44,7 +45,7 @@ const instance = getCleanInstance(1000);
 const agent = new https.Agent({ rejectUnauthorized: true });
 
 /** Etherscan API V2 (V1 /api deprecated as of Aug 2025) */
-const ETHERSCAN_V2_API = process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
+const etherscanV2Api = () => process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
 
 const CHAIN_ID_BY_ENV = {
     bogota: 1,
@@ -52,12 +53,9 @@ const CHAIN_ID_BY_ENV = {
     development: 11155111, // Sepolia
 };
 
-const etherscanKeyForGas = () => String(process.env.ETHERSCAN_API_KEY || "").trim();
-
-const infuraProjectId = () => process.env.INFURA_APIKEY || config.etherscan.apiKey;
+const etherscanKeyForGas = () => resolveEtherscanApiKey();
 
 const getGasTrackerFromRpc = async (isSepolia) => {
-    const pid = infuraProjectId();
     const rpcUrl = isSepolia
         ? process.env.ETH_SEPOLIA_RPC_URL || null
         : process.env.ETH_MAINNET_RPC_URL || null;
@@ -86,7 +84,6 @@ const environment = "production";
  * @returns {Promise<{ ETH: { balance: number }, tokens: [] }>}
  */
 const fetchAddressInfoViaEthRpc = async (address, didRefresh401 = false) => {
-    const pid = infuraProjectId();
     const ethMainnet = process.env.ETH_MAINNET_RPC_URL || null;
     let catalogEthRpc = null;
     try {
@@ -94,10 +91,7 @@ const fetchAddressInfoViaEthRpc = async (address, didRefresh401 = false) => {
     } catch {
         catalogEthRpc = null;
     }
-    const rpcUrl =
-        ethMainnet ||
-        catalogEthRpc ||
-        (pid ? `https://mainnet.infura.io/v3/${pid}` : null);
+    const rpcUrl = ethMainnet || catalogEthRpc || null;
 
     if (!rpcUrl) {
         throw new Error("ethplorer_fallback_rpc_unconfigured");
@@ -213,22 +207,24 @@ const getGasTracker = async (params) => {
     const apiKey = etherscanKeyForGas();
     const isSepolia = env === "development";
 
-    try {
-        const { data } = await instance.get(ETHERSCAN_V2_API, {
-            params: {
-                chainid: chainId,
-                module: "gastracker",
-                action: "gasoracle",
-                apikey: apiKey,
-            },
-        });
+    if (apiKey) {
+        try {
+            const { data } = await instance.get(etherscanV2Api(), {
+                params: {
+                    chainid: chainId,
+                    module: "gastracker",
+                    action: "gasoracle",
+                    apikey: apiKey,
+                },
+            });
 
-        if (String(data.status) === "1" && data.result) {
-            const mapped = mapGasOracleToTrackerShape(data.result);
-            if (mapped) return mapped;
+            if (String(data.status) === "1" && data.result) {
+                const mapped = mapGasOracleToTrackerShape(data.result);
+                if (mapped) return mapped;
+            }
+        } catch (error) {
+            console.error({ error: error.message || error });
         }
-    } catch (error) {
-        console.error({ error: error.message || error });
     }
 
     try {
@@ -367,7 +363,7 @@ const getTransactionsList = async (params) => {
 const ERC20_TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const topicAddress = (topic) => (typeof topic === "string" && topic.length === 66 ? `0x${topic.slice(26)}`.toLowerCase() : "");
 
-/** Nodo de Ethereum: variable de entorno, catalogo de NaaS o Infura, en ese orden. */
+/** Nodo de Ethereum: variable de entorno o catalogo de NaaS, en ese orden. */
 const resolveEthMainnetRpcUrl = async () => {
     if (process.env.ETH_MAINNET_RPC_URL) return process.env.ETH_MAINNET_RPC_URL;
 
@@ -376,8 +372,7 @@ const resolveEthMainnetRpcUrl = async () => {
         if (catalogUrl) return catalogUrl;
     } catch (_) {}
 
-    const pid = infuraProjectId();
-    return pid ? `https://mainnet.infura.io/v3/${pid}` : null;
+    return null;
 };
 
 const readErc20Text = (hex) => {

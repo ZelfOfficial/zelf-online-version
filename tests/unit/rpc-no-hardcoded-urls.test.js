@@ -10,6 +10,7 @@ const FILES = [
     "Repositories/RPC/modules/rpc.module.js",
     "Repositories/RPC/modules/rpc-rest.module.js",
     "Repositories/Solana/modules/solana-source-a-rpc.module.js",
+    "Repositories/etherscan/modules/etherscan-scrapping.module.js",
 ];
 
 describe("RPC upstreams are not hardcoded", () => {
@@ -19,6 +20,8 @@ describe("RPC upstreams are not hardcoded", () => {
             expect(source).not.toMatch(/quiknode\.pro\/[A-Za-z0-9]{16,}/);
             expect(source).not.toMatch(/quicknode\.pro\/[A-Za-z0-9]{16,}/);
             expect(source).not.toMatch(/fragrant-wild-smoke|flashy-ultra-choice/);
+            expect(source).not.toMatch(/infura\.io/i);
+            expect(source).not.toMatch(/INFURA_APIKEY/);
         }
     });
 });
