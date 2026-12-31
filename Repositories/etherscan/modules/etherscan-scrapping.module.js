@@ -5,8 +5,8 @@ const axios = require("axios");
 const moment = require("moment");
 const https = require("https");
 
-const config = require("../../../Core/config");
-const { mapGasOracleToTrackerShape, weiHexToGwei, weiHexToEth, gasTrackerFromNetworkGwei } = require("./etherscan-gas-tracker.util");
+require("../../../Core/config");
+const { mapGasOracleToTrackerShape, weiHexToGwei, weiHexToEth, gasTrackerFromNetworkGwei, resolveEtherscanApiKey } = require("./etherscan-gas-tracker.util");
 const { idAseet_ } = require("../../dataAnalytics/modules/dataAnalytics.module");
 const { getCleanInstance } = require("../../../Core/axios");
 const {
@@ -23,7 +23,7 @@ const agent = new https.Agent({ rejectUnauthorized: false });
 const apiKey = process.env.API_KEY_ETH;
 
 /** Etherscan API V2 (V1 /api deprecated as of Aug 2025) */
-const ETHERSCAN_V2_API = process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
+const etherscanV2Api = () => process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
 
 const CHAIN_ID_BY_ENV = {
     bogota: 1,
@@ -31,12 +31,9 @@ const CHAIN_ID_BY_ENV = {
     development: 11155111, // Sepolia
 };
 
-const etherscanKeyForGas = () => process.env.ETHERSCAN_API_KEY || config.etherscan.apiKey;
-
-const infuraProjectId = () => process.env.INFURA_APIKEY || config.etherscan.apiKey;
+const etherscanKeyForGas = () => resolveEtherscanApiKey();
 
 const getGasTrackerFromRpc = async (isSepolia) => {
-    const pid = infuraProjectId();
     const rpcUrl = isSepolia
         ? process.env.ETH_SEPOLIA_RPC_URL || null
         : process.env.ETH_MAINNET_RPC_URL || null;
@@ -65,7 +62,6 @@ const environment = "production";
  * @returns {Promise<{ ETH: { balance: number }, tokens: [] }>}
  */
 const fetchAddressInfoViaEthRpc = async (address, didRefresh401 = false) => {
-    const pid = infuraProjectId();
     const ethMainnet = process.env.ETH_MAINNET_RPC_URL || null;
     let catalogEthRpc = null;
     try {
@@ -73,10 +69,7 @@ const fetchAddressInfoViaEthRpc = async (address, didRefresh401 = false) => {
     } catch {
         catalogEthRpc = null;
     }
-    const rpcUrl =
-        ethMainnet ||
-        catalogEthRpc ||
-        (pid ? `https://mainnet.infura.io/v3/${pid}` : null);
+    const rpcUrl = ethMainnet || catalogEthRpc || null;
 
     if (!rpcUrl) {
         throw new Error("ethplorer_fallback_rpc_unconfigured");
@@ -217,22 +210,24 @@ const getGasTracker = async (params) => {
     const apiKey = etherscanKeyForGas();
     const isSepolia = env === "development";
 
-    try {
-        const { data } = await instance.get(ETHERSCAN_V2_API, {
-            params: {
-                chainid: chainId,
-                module: "gastracker",
-                action: "gasoracle",
-                apikey: apiKey,
-            },
-        });
+    if (apiKey) {
+        try {
+            const { data } = await instance.get(etherscanV2Api(), {
+                params: {
+                    chainid: chainId,
+                    module: "gastracker",
+                    action: "gasoracle",
+                    apikey: apiKey,
+                },
+            });
 
-        if (String(data.status) === "1" && data.result) {
-            const mapped = mapGasOracleToTrackerShape(data.result);
-            if (mapped) return mapped;
+            if (String(data.status) === "1" && data.result) {
+                const mapped = mapGasOracleToTrackerShape(data.result);
+                if (mapped) return mapped;
+            }
+        } catch (error) {
+            console.error({ error: error.message || error });
         }
-    } catch (error) {
-        console.error({ error: error.message || error });
     }
 
     try {

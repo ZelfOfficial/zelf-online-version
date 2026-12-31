@@ -3,6 +3,18 @@
  * Kept separate for unit tests without HTTP mocks.
  */
 
+/**
+ * Etherscan API key from ETHERSCAN_API_KEY only.
+ * Other env vars are ignored even when they are set.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+const resolveEtherscanApiKey = (env = process.env) => {
+	const raw = env && env.ETHERSCAN_API_KEY;
+	if (raw == null) return "";
+	return String(raw).trim();
+};
+
 const mapGasOracleToTrackerShape = (result) => {
 	if (!result || result.ProposeGasPrice == null) return null;
 
@@ -116,4 +128,5 @@ module.exports = {
 	weiHexToGwei,
 	weiHexToEth,
 	gasTrackerFromNetworkGwei,
+	resolveEtherscanApiKey,
 };
