@@ -17,7 +17,7 @@ const normalizePage = (page) => {
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 };
 
-/** Etherscan V2 only — never fall back to Infura or other keys from Core/config. */
+/** Etherscan V2 only — never fall back to other keys from Core/config. */
 const resolveEtherscanApiKey = () => String(process.env.ETHERSCAN_API_KEY || "").trim();
 
 const isTimeoutError = (err) =>

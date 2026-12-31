@@ -1,8 +1,9 @@
 const config = require("../../../Core/config");
 const { getCleanInstance } = require("../../../Core/axios");
 const instance = getCleanInstance(30000);
-const ETHERSCAN_V2 = process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
-const etherscanApiKey = () => String(process.env.ETHERSCAN_API_KEY || "").trim();
+const { resolveEtherscanApiKey } = require("./evm-transaction-list.util");
+const etherscanV2Api = () => process.env.ETHERSCAN_V2_API || "https://api.etherscan.io/v2/api";
+const etherscanApiKey = () => resolveEtherscanApiKey();
 
 /**
  * @param {*} params
@@ -49,7 +50,13 @@ const getTokentx = async (params) => {
 
 const getGasTracker = async () => {
 	const apiKey = etherscanApiKey();
-	const { data } = await instance.get(ETHERSCAN_V2, {
+	if (!apiKey) {
+		const error = new Error("etherscan_api_key_unconfigured");
+		error.status = 503;
+		throw error;
+	}
+
+	const { data } = await instance.get(etherscanV2Api(), {
 		params: {
 			chainid: 1,
 			module: "gastracker",

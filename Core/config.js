@@ -336,7 +336,7 @@ const configuration = {
     },
     etherscan: {
         urlEtherscan: "https://api.etherscan.io/api",
-        apiKey: process.env.ETHERSCAN_API_KEY || process.env.INFURA_APIKEY,
+        apiKey: process.env.ETHERSCAN_API_KEY || "",
         /** Cap ERC-20 rows in GET /api/ethereum/address (whale wallets can hold thousands). */
         addressMaxTokens: Number(process.env.ETHEREUM_ADDRESS_MAX_TOKENS) || 150,
         /** Drop holdings below this USD value from the address overview. */
